@@ -135,12 +135,16 @@ impl ApiClient {
         description: Option<String>,
         priority: Option<String>,
         time_limit_hours: Option<i32>,
+        start_date: Option<String>,
+        end_date: Option<String>,
     ) -> Result<TaskView> {
         let payload = CreateTaskPayload {
             title,
             description,
             priority,
             time_limit_hours,
+            start_date,
+            end_date,
         };
         let res = self
             .client
@@ -160,6 +164,8 @@ impl ApiClient {
         status: Option<String>,
         priority: Option<String>,
         time_limit_hours: Option<i32>,
+        start_date: Option<String>,
+        end_date: Option<String>,
     ) -> Result<TaskView> {
         let payload = UpdateTaskPayload {
             title,
@@ -167,6 +173,8 @@ impl ApiClient {
             status,
             priority,
             time_limit_hours,
+            start_date,
+            end_date,
         };
         let res = self
             .client
@@ -179,7 +187,7 @@ impl ApiClient {
     }
 
     pub async fn update_task_status(&self, id: Uuid, status: String) -> Result<TaskView> {
-        self.update_task(id, None, None, Some(status), None, None).await
+        self.update_task(id, None, None, Some(status), None, None, None, None).await
     }
 
     pub async fn delete_task(&self, id: Uuid) -> Result<()> {

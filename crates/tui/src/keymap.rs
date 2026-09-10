@@ -28,10 +28,18 @@ pub enum Action {
     Delete,
     Refresh,
     Back,
-    /// Opens the unified "all projects" task board from the Projects screen.
     AllTasks,
-    /// Opens the full-detail modal for the selected task.
     ViewDetail,
+    /// Cycles the Projects screen's sort mode (date -> alphabetical -> manual).
+    CycleSort,
+    /// Flips the current sort mode's direction.
+    ToggleSortReverse,
+    /// Manual-sort only: nudges the selected project earlier in the list.
+    ReorderUp,
+    /// Manual-sort only: nudges the selected project later in the list.
+    ReorderDown,
+    /// Opens the "pick a task to edit" popup.
+    PickTask,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +102,11 @@ impl Default for Keymap {
         bindings.insert(Action::Back, vec![KeyCode::Esc, KeyCode::Backspace]);
         bindings.insert(Action::AllTasks, vec![KeyCode::Char('a')]);
         bindings.insert(Action::ViewDetail, vec![KeyCode::Char('v')]);
+        bindings.insert(Action::CycleSort, vec![KeyCode::Char('s')]);
+        bindings.insert(Action::ToggleSortReverse, vec![KeyCode::Char('R')]);
+        bindings.insert(Action::ReorderUp, vec![KeyCode::Char('K')]);
+        bindings.insert(Action::ReorderDown, vec![KeyCode::Char('J')]);
+        bindings.insert(Action::PickTask, vec![KeyCode::Char('p')]);
         Self { bindings }
     }
 }
@@ -149,6 +162,11 @@ pub struct RawKeymap {
     back: Option<Vec<String>>,
     all_tasks: Option<Vec<String>>,
     view_detail: Option<Vec<String>>,
+    cycle_sort: Option<Vec<String>>,
+    toggle_sort_reverse: Option<Vec<String>>,
+    reorder_up: Option<Vec<String>>,
+    reorder_down: Option<Vec<String>>,
+    pick_task: Option<Vec<String>>,
 }
 
 impl Keymap {
@@ -180,6 +198,11 @@ impl Keymap {
         apply(Action::Back, raw.back);
         apply(Action::AllTasks, raw.all_tasks);
         apply(Action::ViewDetail, raw.view_detail);
+        apply(Action::CycleSort, raw.cycle_sort);
+        apply(Action::ToggleSortReverse, raw.toggle_sort_reverse);
+        apply(Action::ReorderUp, raw.reorder_up);
+        apply(Action::ReorderDown, raw.reorder_down);
+        apply(Action::PickTask, raw.pick_task);
 
         km
     }

@@ -46,7 +46,7 @@ pub fn render(f: &mut Frame, app: &App) {
     let footer_text = wizard_footer_text(app).unwrap_or_else(|| {
         app.status_message.clone().unwrap_or_else(|| {
             format!(
-                " {}/{} column   {}/{} card   {} advance   {} new   {} edit   {} view   {} delete   {} back   {} quit",
+                " {}/{} column   {}/{} card   {} advance   {} new   {} edit   {} pick-edit   {} view   {} delete   {} back   {} quit",
                 app.config.keymap.hint(crate::keymap::Action::MoveLeft),
                 app.config.keymap.hint(crate::keymap::Action::MoveRight),
                 app.config.keymap.hint(crate::keymap::Action::MoveUp),
@@ -54,6 +54,7 @@ pub fn render(f: &mut Frame, app: &App) {
                 app.config.keymap.hint(crate::keymap::Action::Confirm),
                 app.config.keymap.hint(crate::keymap::Action::New),
                 app.config.keymap.hint(crate::keymap::Action::Edit),
+                app.config.keymap.hint(crate::keymap::Action::PickTask),
                 app.config.keymap.hint(crate::keymap::Action::ViewDetail),
                 app.config.keymap.hint(crate::keymap::Action::Delete),
                 app.config.keymap.hint(crate::keymap::Action::Back),

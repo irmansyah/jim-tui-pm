@@ -81,8 +81,11 @@ pub struct Task {
     pub description: Option<String>,
     pub status: TaskStatus,
     pub priority: TaskPriority,
-    /// Optional time budget for the task, in whole hours (1, 2, 3, ...).
     pub time_limit_hours: Option<i32>,
+    /// When the task is scheduled to start, if set via the calendar picker.
+    pub start_date: Option<DateTime<Utc>>,
+    /// When the task is scheduled to end, if set via the calendar picker.
+    pub end_date: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -94,6 +97,8 @@ impl Task {
         description: Option<String>,
         priority: TaskPriority,
         time_limit_hours: Option<i32>,
+        start_date: Option<DateTime<Utc>>,
+        end_date: Option<DateTime<Utc>>,
     ) -> Self {
         let now = Utc::now();
         Self {
@@ -104,6 +109,8 @@ impl Task {
             status: TaskStatus::default(),
             priority,
             time_limit_hours,
+            start_date,
+            end_date,
             created_at: now,
             updated_at: now,
         }

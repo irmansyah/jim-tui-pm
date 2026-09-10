@@ -1,5 +1,6 @@
 // crates/tui/src/main.rs
 mod app;
+mod calendar;
 mod config;
 mod keymap;
 mod models_ext;
@@ -9,6 +10,7 @@ mod ui;
 use std::io;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
@@ -84,8 +86,11 @@ async fn handle_key(app: &mut App, key: KeyCode) {
         InputMode::TaskDescription => handle_task_description_key(app, key).await,
         InputMode::TaskPriority => handle_task_priority_key(app, key).await,
         InputMode::TaskTimeLimit => handle_task_time_limit_key(app, key).await,
+        InputMode::TaskStartDate => handle_calendar_key(app, key, DateField::Start).await,
+        InputMode::TaskEndDate => handle_calendar_key(app, key, DateField::End).await,
         InputMode::ConfirmDelete => handle_confirm_delete_key(app, key).await,
         InputMode::TaskDetail => handle_task_detail_key(app, key).await,
+        InputMode::TaskPicker => handle_task_picker_key(app, key).await,
     }
 }
 
@@ -105,19 +110,37 @@ async fn handle_projects_normal_key(app: &mut App, key: KeyCode) {
         return;
     }
     if km.matches(Action::MoveDown, key) {
-        if !app.projects.is_empty() {
-            app.selected_project = (app.selected_project + 1) % app.projects.len();
+        let len = app.display_projects().len();
+        if len > 0 {
+            app.selected_project = (app.selected_project + 1) % len;
         }
         return;
     }
     if km.matches(Action::MoveUp, key) {
-        if !app.projects.is_empty() {
+        let len = app.display_projects().len();
+        if len > 0 {
             app.selected_project = if app.selected_project == 0 {
-                app.projects.len() - 1
+                len - 1
             } else {
                 app.selected_project - 1
             };
         }
+        return;
+    }
+    if km.matches(Action::ReorderUp, key) {
+        app.reorder_selected_project(-1);
+        return;
+    }
+    if km.matches(Action::ReorderDown, key) {
+        app.reorder_selected_project(1);
+        return;
+    }
+    if km.matches(Action::CycleSort, key) {
+        app.cycle_sort_mode();
+        return;
+    }
+    if km.matches(Action::ToggleSortReverse, key) {
+        app.toggle_sort_reverse();
         return;
     }
     if km.matches(Action::Confirm, key) {
@@ -137,16 +160,28 @@ async fn handle_projects_normal_key(app: &mut App, key: KeyCode) {
         return;
     }
     if km.matches(Action::New, key) {
-        app.new_project_form.name.clear();
-        app.new_project_form.description.clear();
-        app.input_mode = InputMode::NewProjectName;
+        app.begin_new_project();
+        return;
+    }
+    if km.matches(Action::Edit, key) {
+        if let Some(project) = app
+            .display_projects()
+            .get(app.selected_project)
+            .map(|p| (*p).clone())
+        {
+            app.begin_edit_project(&project);
+        }
         return;
     }
     if km.matches(Action::Delete, key) {
-        if let Some(project) = app.projects.get(app.selected_project) {
+        if let Some(project) = app
+            .display_projects()
+            .get(app.selected_project)
+            .map(|p| (*p).clone())
+        {
             app.pending_delete = Some(PendingDelete::Project {
                 id: project.id,
-                name: project.name.clone(),
+                name: project.name,
             });
             app.input_mode = InputMode::ConfirmDelete;
         }
@@ -205,6 +240,10 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
         }
         return;
     }
+    if km.matches(Action::PickTask, key) {
+        app.open_task_picker();
+        return;
+    }
     if km.matches(Action::ViewDetail, key) {
         if let Some(task) = app.selected_task().cloned() {
             app.viewing_task = Some(task);
@@ -227,10 +266,6 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
 }
 
-/// The unified board intentionally has no "new task" binding — creating a
-/// task always happens against a specific project, so that stays on the
-/// per-project Tasks screen. Editing, advancing status, viewing detail,
-/// and deleting all work here the same as on that screen.
 async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
 
@@ -275,6 +310,10 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
         }
         return;
     }
+    if km.matches(Action::PickTask, key) {
+        app.open_task_picker();
+        return;
+    }
     if km.matches(Action::ViewDetail, key) {
         if let Some(task) = app.selected_all_task().cloned() {
             app.viewing_task = Some(task);
@@ -300,7 +339,10 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
 async fn handle_new_project_name_key(app: &mut App, key: KeyCode) {
     match key {
         KeyCode::Enter => app.input_mode = InputMode::NewProjectDescription,
-        KeyCode::Esc => app.input_mode = InputMode::Normal,
+        KeyCode::Esc => {
+            app.input_mode = InputMode::Normal;
+            app.editing_project_id = None;
+        }
         KeyCode::Backspace => app.new_project_form.name.backspace(),
         KeyCode::Delete => app.new_project_form.name.delete_forward(),
         KeyCode::Left => app.new_project_form.name.move_left(),
@@ -323,15 +365,30 @@ async fn handle_new_project_description_key(app: &mut App, key: KeyCode) {
                 Some(description)
             };
             if !name.is_empty() {
-                match app.client.create_project(name, description).await {
-                    Ok(_) => app.status_message = Some("Project created".to_string()),
-                    Err(e) => app.status_message = Some(format!("Create failed: {e}")),
+                if let Some(project_id) = app.editing_project_id {
+                    match app
+                        .client
+                        .update_project(project_id, Some(name), description, None)
+                        .await
+                    {
+                        Ok(_) => app.status_message = Some("Project updated".to_string()),
+                        Err(e) => app.status_message = Some(format!("Update failed: {e}")),
+                    }
+                } else {
+                    match app.client.create_project(name, description).await {
+                        Ok(_) => app.status_message = Some("Project created".to_string()),
+                        Err(e) => app.status_message = Some(format!("Create failed: {e}")),
+                    }
                 }
                 app.refresh_projects().await;
             }
+            app.editing_project_id = None;
             app.input_mode = InputMode::Normal;
         }
-        KeyCode::Esc => app.input_mode = InputMode::Normal,
+        KeyCode::Esc => {
+            app.input_mode = InputMode::Normal;
+            app.editing_project_id = None;
+        }
         KeyCode::Backspace => app.new_project_form.description.backspace(),
         KeyCode::Delete => app.new_project_form.description.delete_forward(),
         KeyCode::Left => app.new_project_form.description.move_left(),
@@ -343,10 +400,7 @@ async fn handle_new_project_description_key(app: &mut App, key: KeyCode) {
     }
 }
 
-// ---------------- Task wizard: title -> description -> priority -> time limit ----------------
-// Used for both "new task" (editing_task_id == None) and "edit task"
-// (editing_task_id == Some(id)); text-entry/navigation keys here are
-// fixed (not remappable) since they need to accept literal typed input.
+// ---------------- Task wizard: title -> description -> priority -> time limit -> start date -> end date ----------------
 
 fn cancel_task_wizard(app: &mut App) {
     app.input_mode = InputMode::Normal;
@@ -433,11 +487,71 @@ async fn handle_task_time_limit_key(app: &mut App, key: KeyCode) {
         KeyCode::Right => app.task_form.time_limit_input.move_right(),
         KeyCode::Home => app.task_form.time_limit_input.move_home(),
         KeyCode::End => app.task_form.time_limit_input.move_end(),
-        KeyCode::Enter => submit_task_form(app).await,
+        KeyCode::Enter => app.enter_start_date_step(),
         KeyCode::Esc => cancel_task_wizard(app),
         _ => {}
     }
 }
+
+// ---------------- Calendar steps (start date / end date) ----------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DateField {
+    Start,
+    End,
+}
+
+/// Left/Right/Up/Down navigate the day grid (or the hour, once Tab has
+/// switched into hour-picking); PageUp/PageDown change month; 'c' clears
+/// the date for this field (skips it); Enter confirms and advances;
+/// Esc cancels the whole wizard, matching every other step.
+async fn handle_calendar_key(app: &mut App, key: KeyCode, which: DateField) {
+    match key {
+        KeyCode::Tab => app.calendar.picking_hour = !app.calendar.picking_hour,
+        KeyCode::PageUp => app.calendar.shift_month(-1),
+        KeyCode::PageDown => app.calendar.shift_month(1),
+        KeyCode::Left if app.calendar.picking_hour => app.calendar.shift_hour(-1),
+        KeyCode::Right if app.calendar.picking_hour => app.calendar.shift_hour(1),
+        KeyCode::Up if app.calendar.picking_hour => app.calendar.shift_hour(-6),
+        KeyCode::Down if app.calendar.picking_hour => app.calendar.shift_hour(6),
+        KeyCode::Left => app.calendar.shift_day(-1),
+        KeyCode::Right => app.calendar.shift_day(1),
+        KeyCode::Up => app.calendar.shift_day(-7),
+        KeyCode::Down => app.calendar.shift_day(7),
+        KeyCode::Char('c') => {
+            match which {
+                DateField::Start => app.task_form.start_date = None,
+                DateField::End => app.task_form.end_date = None,
+            }
+            advance_calendar_step(app, which).await;
+        }
+        KeyCode::Enter => {
+            let dt = app.calendar.to_naive_datetime();
+            match which {
+                DateField::Start => app.task_form.start_date = Some(dt),
+                DateField::End => app.task_form.end_date = Some(dt),
+            }
+            advance_calendar_step(app, which).await;
+        }
+        KeyCode::Esc => cancel_task_wizard(app),
+        _ => {}
+    }
+}
+
+async fn advance_calendar_step(app: &mut App, which: DateField) {
+    match which {
+        DateField::Start => app.enter_end_date_step(),
+        DateField::End => submit_task_form(app).await,
+    }
+}
+
+fn to_rfc3339(ndt: Option<NaiveDateTimeAlias>) -> Option<String> {
+    ndt.map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc).to_rfc3339())
+}
+
+// Alias so this file doesn't need a second `use chrono::NaiveDateTime`
+// import colliding with anything in `app`.
+type NaiveDateTimeAlias = chrono::NaiveDateTime;
 
 async fn submit_task_form(app: &mut App) {
     let title = app.task_form.title.value.trim().to_string();
@@ -458,11 +572,22 @@ async fn submit_task_form(app: &mut App) {
             raw.parse::<i32>().ok().filter(|h| *h > 0)
         }
     };
+    let start_date = to_rfc3339(app.task_form.start_date);
+    let end_date = to_rfc3339(app.task_form.end_date);
 
     if let Some(task_id) = app.editing_task_id {
         match app
             .client
-            .update_task(task_id, Some(title), description, None, priority, time_limit_hours)
+            .update_task(
+                task_id,
+                Some(title),
+                description,
+                None,
+                priority,
+                time_limit_hours,
+                start_date,
+                end_date,
+            )
             .await
         {
             Ok(task) => {
@@ -483,7 +608,15 @@ async fn submit_task_form(app: &mut App) {
     } else if let Some(project_id) = app.current_project_id() {
         match app
             .client
-            .create_task(project_id, title, description, priority, time_limit_hours)
+            .create_task(
+                project_id,
+                title,
+                description,
+                priority,
+                time_limit_hours,
+                start_date,
+                end_date,
+            )
             .await
         {
             Ok(task) => {
@@ -499,11 +632,7 @@ async fn submit_task_form(app: &mut App) {
     app.input_mode = InputMode::Normal;
 }
 
-// ---------------- Delete confirmation modal (bug #2) ----------------
-// Fixed keys (not remappable), same rationale as the wizard steps above:
-// y/Enter confirms, n/Esc cancels. `app.pending_delete` was populated by
-// whichever *_normal_key handler triggered this instead of deleting
-// immediately.
+// ---------------- Delete confirmation modal ----------------
 
 async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
     match key {
@@ -539,14 +668,44 @@ async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
     }
 }
 
-// ---------------- Task detail modal (bug #3) ----------------
-// Uses the remappable Back binding (default Esc/Backspace) plus Enter,
-// consistent with how Back is used to leave boards elsewhere.
+// ---------------- Task detail modal ----------------
 
 async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
     if km.matches(Action::Back, key) || key == KeyCode::Enter {
         app.viewing_task = None;
+        app.input_mode = InputMode::Normal;
+    }
+}
+
+// ---------------- Task picker popup ----------------
+
+async fn handle_task_picker_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+
+    if km.matches(Action::MoveUp, key) {
+        if !app.task_picker.is_empty() {
+            app.task_picker_selected = if app.task_picker_selected == 0 {
+                app.task_picker.len() - 1
+            } else {
+                app.task_picker_selected - 1
+            };
+        }
+        return;
+    }
+    if km.matches(Action::MoveDown, key) {
+        if !app.task_picker.is_empty() {
+            app.task_picker_selected = (app.task_picker_selected + 1) % app.task_picker.len();
+        }
+        return;
+    }
+    if km.matches(Action::Confirm, key) || key == KeyCode::Enter {
+        if let Some(task) = app.task_picker.get(app.task_picker_selected).cloned() {
+            app.begin_edit_task(&task);
+        }
+        return;
+    }
+    if km.matches(Action::Back, key) {
         app.input_mode = InputMode::Normal;
     }
 }

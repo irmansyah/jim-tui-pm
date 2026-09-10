@@ -16,12 +16,11 @@ pub fn draw(f: &mut Frame, app: &App) {
         Screen::AllTasks => all_tasks::render(f, app),
     }
 
-    // Modals overlay whichever screen is underneath — app.screen doesn't
-    // change while ConfirmDelete/TaskDetail is up, only app.input_mode
-    // does, so the board keeps rendering exactly as it was.
     match app.input_mode {
         InputMode::ConfirmDelete => modal::render_confirm_delete(f, app),
         InputMode::TaskDetail => modal::render_task_detail(f, app),
+        InputMode::TaskStartDate | InputMode::TaskEndDate => modal::render_calendar(f, app),
+        InputMode::TaskPicker => modal::render_task_picker(f, app),
         _ => {}
     }
 }

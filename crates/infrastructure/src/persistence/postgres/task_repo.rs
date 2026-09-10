@@ -24,6 +24,8 @@ struct TaskRow {
     status: String,
     priority: String,
     time_limit_hours: Option<i32>,
+    start_date: Option<DateTime<Utc>>,
+    end_date: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -38,20 +40,22 @@ impl From<TaskRow> for Task {
             status: TaskStatus::from_str(&row.status),
             priority: TaskPriority::from_str(&row.priority),
             time_limit_hours: row.time_limit_hours,
+            start_date: row.start_date,
+            end_date: row.end_date,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
     }
 }
 
-const SELECT_COLUMNS: &str = "id, project_id, title, description, status, priority, time_limit_hours, created_at, updated_at";
+const SELECT_COLUMNS: &str = "id, project_id, title, description, status, priority, time_limit_hours, start_date, end_date, created_at, updated_at";
 
 #[async_trait]
 impl TaskRepository for PostgresTaskRepository {
     async fn create(&self, task: &Task) -> DomainResult<Task> {
         let query = format!(
-            r#"INSERT INTO tasks (id, project_id, title, description, status, priority, time_limit_hours, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            r#"INSERT INTO tasks (id, project_id, title, description, status, priority, time_limit_hours, start_date, end_date, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                RETURNING {SELECT_COLUMNS}"#
         );
         let row = sqlx::query_as::<_, TaskRow>(&query)
@@ -62,6 +66,8 @@ impl TaskRepository for PostgresTaskRepository {
             .bind(task.status.as_str())
             .bind(task.priority.as_str())
             .bind(task.time_limit_hours)
+            .bind(task.start_date)
+            .bind(task.end_date)
             .bind(task.created_at)
             .bind(task.updated_at)
             .fetch_one(&self.pool)
@@ -107,11 +113,14 @@ impl TaskRepository for PostgresTaskRepository {
         let status = changes.status.unwrap_or(existing.status);
         let priority = changes.priority.unwrap_or(existing.priority);
         let time_limit_hours = changes.time_limit_hours.or(existing.time_limit_hours);
+        // Option<Option<_>>: outer None = "leave unchanged", Some(x) = "set to x" (x may itself be None to clear).
+        let start_date = changes.start_date.unwrap_or(existing.start_date);
+        let end_date = changes.end_date.unwrap_or(existing.end_date);
         let now = Utc::now();
 
         let query = format!(
-            r#"UPDATE tasks SET title = $1, description = $2, status = $3, priority = $4, time_limit_hours = $5, updated_at = $6
-               WHERE id = $7
+            r#"UPDATE tasks SET title = $1, description = $2, status = $3, priority = $4, time_limit_hours = $5, start_date = $6, end_date = $7, updated_at = $8
+               WHERE id = $9
                RETURNING {SELECT_COLUMNS}"#
         );
         let row = sqlx::query_as::<_, TaskRow>(&query)
@@ -120,6 +129,8 @@ impl TaskRepository for PostgresTaskRepository {
             .bind(status.as_str())
             .bind(priority.as_str())
             .bind(time_limit_hours)
+            .bind(start_date)
+            .bind(end_date)
             .bind(now)
             .bind(id)
             .fetch_one(&self.pool)

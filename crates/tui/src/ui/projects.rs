@@ -27,7 +27,15 @@ pub fn render(f: &mut Frame, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!("({})", app.projects.len()),
+            format!("({}) ", app.projects.len()),
+            Style::default().fg(app.config.colors.text_muted),
+        ),
+        Span::styled(
+            format!(
+                "\u{2014} sort: {}{}",
+                app.sort_mode.label(),
+                if app.sort_reverse { " \u{25bc}" } else { " \u{25b2}" }
+            ),
             Style::default().fg(app.config.colors.text_muted),
         ),
     ]));
@@ -37,24 +45,38 @@ pub fn render(f: &mut Frame, app: &App) {
 
     let footer_text = match app.input_mode {
         InputMode::NewProjectName => {
+            let label = if app.editing_project_id.is_some() {
+                "Edit project name"
+            } else {
+                "New project name"
+            };
+            format!(" {label} \u{25b8} {}", input_display(&app.new_project_form.name))
+        }
+        InputMode::NewProjectDescription => {
+            let label = if app.editing_project_id.is_some() {
+                "Edit description"
+            } else {
+                "Description"
+            };
             format!(
-                " New project name \u{25b8} {}",
-                input_display(&app.new_project_form.name)
+                " {label} (Enter saves, Esc cancels) \u{25b8} {}",
+                input_display(&app.new_project_form.description)
             )
         }
-        InputMode::NewProjectDescription => format!(
-            " Description (Enter saves, Esc cancels) \u{25b8} {}",
-            input_display(&app.new_project_form.description)
-        ),
         _ => app.status_message.clone().unwrap_or_else(|| {
             format!(
-                " {}/{} move   {} open   {} all-tasks board   {} new   {} delete   {} refresh   {} quit",
+                " {}/{} move   {} open   {} all-tasks   {} new   {} edit   {} delete   {} sort   {} reverse   {}/{} reorder   {} refresh   {} quit",
                 app.config.keymap.hint(Action::MoveUp),
                 app.config.keymap.hint(Action::MoveDown),
                 app.config.keymap.hint(Action::Confirm),
                 app.config.keymap.hint(Action::AllTasks),
                 app.config.keymap.hint(Action::New),
+                app.config.keymap.hint(Action::Edit),
                 app.config.keymap.hint(Action::Delete),
+                app.config.keymap.hint(Action::CycleSort),
+                app.config.keymap.hint(Action::ToggleSortReverse),
+                app.config.keymap.hint(Action::ReorderUp),
+                app.config.keymap.hint(Action::ReorderDown),
                 app.config.keymap.hint(Action::Refresh),
                 app.config.keymap.hint(Action::Quit),
             )
@@ -90,8 +112,9 @@ fn card_height(layout: &ProjectCardLayout) -> u16 {
 
 fn render_cards(f: &mut Frame, area: Rect, app: &App) {
     let layout = app.config.project_card;
+    let display = app.display_projects();
 
-    if app.projects.is_empty() {
+    if display.is_empty() {
         let empty = Paragraph::new("No projects yet \u{2014} press 'n' to create one")
             .alignment(Alignment::Center)
             .style(Style::default().fg(app.config.colors.text_muted));
@@ -106,16 +129,16 @@ fn render_cards(f: &mut Frame, area: Rect, app: &App) {
     } else {
         0
     };
-    let end = (start + visible).min(app.projects.len());
+    let end = (start + visible).min(display.len());
 
     let mut y = area.y;
-    for (i, project) in app
-        .projects
+    for (i, project) in display
         .iter()
         .enumerate()
         .skip(start)
         .take(end.saturating_sub(start))
     {
+        let project = *project; // display() gives &&ProjectView; deref once
         if y + height > area.y + area.height {
             break;
         }

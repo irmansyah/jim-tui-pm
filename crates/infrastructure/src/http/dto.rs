@@ -45,6 +45,8 @@ pub struct CreateTaskRequest {
     pub description: Option<String>,
     pub priority: Option<String>,
     pub time_limit_hours: Option<i32>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +56,8 @@ pub struct UpdateTaskRequest {
     pub status: Option<String>,
     pub priority: Option<String>,
     pub time_limit_hours: Option<i32>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,6 +69,8 @@ pub struct TaskResponse {
     pub status: String,
     pub priority: String,
     pub time_limit_hours: Option<i32>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -79,6 +85,8 @@ impl From<Task> for TaskResponse {
             status: t.status.as_str().to_string(),
             priority: t.priority.as_str().to_string(),
             time_limit_hours: t.time_limit_hours,
+            start_date: t.start_date.map(|d| d.to_rfc3339()),
+            end_date: t.end_date.map(|d| d.to_rfc3339()),
             created_at: t.created_at.to_rfc3339(),
             updated_at: t.updated_at.to_rfc3339(),
         }

@@ -11,7 +11,9 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, PendingDelete};
+use crate::calendar::month_grid;
+use chrono::Datelike;
+use crate::app::{InputMode,App, PendingDelete};
 use crate::ui::theme::{priority_label, task_status_label};
 
 /// A rect centered within `area`, sized as a percentage of its width and
@@ -162,6 +164,14 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
             Span::raw(task.updated_at.clone()),
         ]),
         Line::from(vec![Span::styled("ID:          ", muted), Span::raw(task.id.to_string())]),
+        Line::from(vec![
+            Span::styled("Start:       ", muted),
+            Span::raw(task.start_date.clone().unwrap_or_else(|| "not set".to_string())),
+        ]),
+        Line::from(vec![
+            Span::styled("End:         ", muted),
+            Span::raw(task.end_date.clone().unwrap_or_else(|| "not set".to_string())),
+        ]),
     ];
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -171,4 +181,185 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
 
     let para = Paragraph::new(lines).wrap(Wrap { trim: true });
     f.render_widget(para, inner);
+}
+
+/// Renders the day-grid + hour picker for the task wizard's start/end
+/// date steps.
+pub fn render_calendar(f: &mut Frame, app: &App) {
+    let area = centered_rect(f.area(), 46, 55);
+    f.render_widget(Clear, area);
+
+    let label = match app.input_mode {
+        InputMode::TaskStartDate => "Start date",
+        InputMode::TaskEndDate => "End date",
+        _ => "Date",
+    };
+
+    let block = Block::default()
+        .border_type(BorderType::Rounded)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(app.config.colors.text_primary))
+        .title(Span::styled(
+            format!(" {label} \u{2014} \u{2190}\u{2192}\u{2191}\u{2193} navigate, Tab hour, PgUp/PgDn month, c skip "),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let cal = app.calendar;
+    let year = cal.cursor_date.year();
+    let month = cal.cursor_date.month();
+
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1), // month/year header
+            Constraint::Length(1), // weekday header
+            Constraint::Min(6),    // day grid
+            Constraint::Length(1), // spacer
+            Constraint::Length(1), // hour readout
+        ])
+        .split(inner);
+
+    let month_name = cal.cursor_date.format("%B %Y").to_string();
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            month_name,
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )))
+        .alignment(Alignment::Center),
+        sections[0],
+    );
+
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "Mo Tu We Th Fr Sa Su",
+            Style::default().fg(app.config.colors.text_muted),
+        )))
+        .alignment(Alignment::Center),
+        sections[1],
+    );
+
+    let cells = month_grid(year, month);
+    let weeks = cells.chunks(7);
+    let mut y = sections[2].y;
+    for week in weeks {
+        if y >= sections[2].y + sections[2].height {
+            break;
+        }
+        let mut spans = Vec::new();
+        for day in week {
+            match day {
+                Some(d) => {
+                    let is_selected = *d == cal.cursor_date.day() && !cal.picking_hour;
+                    let style = if is_selected {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(app.config.colors.text_primary)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(app.config.colors.text_primary)
+                    };
+                    spans.push(Span::styled(format!("{:>2} ", d), style));
+                }
+                None => spans.push(Span::raw("   ")),
+            }
+        }
+        f.render_widget(
+            Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
+            Rect { x: sections[2].x, y, width: sections[2].width, height: 1 },
+        );
+        y += 1;
+    }
+
+    let hour_style = if cal.picking_hour {
+        Style::default()
+            .fg(Color::Black)
+            .bg(app.config.colors.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(app.config.colors.text_muted)
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("Hour: ", Style::default().fg(app.config.colors.text_muted)),
+            Span::styled(format!("{:02}:00", cal.cursor_hour), hour_style),
+        ]))
+        .alignment(Alignment::Center),
+        sections[4],
+    );
+}
+
+/// The "choose a task to edit" popup — a flat scrollable list regardless
+/// of which board it was opened from.
+pub fn render_task_picker(f: &mut Frame, app: &App) {
+    let area = centered_rect(f.area(), 60, 60);
+    f.render_widget(Clear, area);
+
+    let block = Block::default()
+        .border_type(BorderType::Rounded)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(app.config.colors.text_primary))
+        .title(Span::styled(
+            " Edit task \u{2014} choose one (Enter to edit, Esc to cancel) ",
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    if app.task_picker.is_empty() {
+        let empty = Paragraph::new("No tasks to edit")
+            .alignment(Alignment::Center)
+            .style(Style::default().fg(app.config.colors.text_muted));
+        f.render_widget(empty, inner);
+        return;
+    }
+
+    let visible = inner.height as usize;
+    let start = if app.task_picker_selected >= visible {
+        app.task_picker_selected + 1 - visible
+    } else {
+        0
+    };
+
+    let mut y = inner.y;
+    for (i, task) in app
+        .task_picker
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+    {
+        let selected = i == app.task_picker_selected;
+        let marker = if selected { "\u{25b8} " } else { "  " };
+        let style = if selected {
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Gray)
+        };
+        let accent = app.config.colors.task_status(&task.status);
+        let line = Line::from(vec![
+            Span::styled(format!("{marker}{}", task.title), style),
+            Span::styled(
+                format!("  [{}]", task_status_label(&task.status)),
+                Style::default().fg(accent),
+            ),
+        ]);
+        f.render_widget(
+            Paragraph::new(line),
+            Rect { x: inner.x, y, width: inner.width, height: 1 },
+        );
+        y += 1;
+        if y >= inner.y + inner.height {
+            break;
+        }
+    }
 }

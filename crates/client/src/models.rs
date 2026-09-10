@@ -12,20 +12,6 @@ pub struct ProjectView {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct TaskView {
-    pub id: Uuid,
-    pub project_id: Uuid,
-    pub title: String,
-    pub description: Option<String>,
-    pub status: String,
-    pub priority: String,
-    /// Time budget for the task, in whole hours. `None` means no limit set.
-    pub time_limit_hours: Option<i32>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
 #[derive(Debug, Default, Serialize)]
 pub struct CreateProjectPayload {
     pub name: String,
@@ -42,6 +28,21 @@ pub struct UpdateProjectPayload {
     pub status: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TaskView {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub priority: String,
+    pub time_limit_hours: Option<i32>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct CreateTaskPayload {
     pub title: String,
@@ -49,6 +50,10 @@ pub struct CreateTaskPayload {
     pub priority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_limit_hours: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -63,4 +68,8 @@ pub struct UpdateTaskPayload {
     pub priority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_limit_hours: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<String>,
 }

@@ -35,6 +35,8 @@ impl TaskUseCases {
             input.description,
             input.priority.unwrap_or(TaskPriority::Medium),
             input.time_limit_hours,
+            input.start_date,
+            input.end_date,
         );
         let created = self.repo.create(&task).await?;
         self.cache.invalidate(&tasks_cache_key(project_id)).await;

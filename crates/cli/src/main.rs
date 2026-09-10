@@ -205,7 +205,7 @@ async fn run_task_action(client: &ApiClient, action: TaskAction, json: bool) -> 
             time_limit_hours,
         } => {
             let task = client
-                .create_task(project_id, title, description, priority, time_limit_hours)
+                .create_task(project_id, title, description, priority, time_limit_hours, None, None)
                 .await?;
             if !json {
                 println!("Created task {}", task.id);
@@ -221,7 +221,7 @@ async fn run_task_action(client: &ApiClient, action: TaskAction, json: bool) -> 
             time_limit_hours,
         } => {
             let task = client
-                .update_task(id, title, description, status, priority, time_limit_hours)
+                .update_task(id, title, description, status, priority, time_limit_hours, None, None)
                 .await?;
             if !json {
                 println!("Updated task {}", task.id);

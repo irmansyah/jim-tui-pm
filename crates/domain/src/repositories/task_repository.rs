@@ -12,6 +12,8 @@ pub struct NewTask {
     pub description: Option<String>,
     pub priority: Option<TaskPriority>,
     pub time_limit_hours: Option<i32>,
+    pub start_date: Option<chrono::DateTime<chrono::Utc>>,
+    pub end_date: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -21,6 +23,8 @@ pub struct UpdateTask {
     pub status: Option<TaskStatus>,
     pub priority: Option<TaskPriority>,
     pub time_limit_hours: Option<i32>,
+    pub start_date: Option<Option<chrono::DateTime<chrono::Utc>>>,
+    pub end_date: Option<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
 #[async_trait]

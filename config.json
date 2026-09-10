@@ -1,0 +1,56 @@
+{
+  "api": {
+    "base_url": "http://127.0.0.1:8080"
+  },
+  "theme": {
+    "text_primary": "#FFFFFF",
+    "text_muted": "#8A8A99",
+    "project_status": {
+      "planning": "#B496FF",
+      "active": "#58C78A",
+      "on_hold": "#F0B43C",
+      "completed": "#60A5FA",
+      "archived": "#78788A"
+    },
+    "task_status": {
+      "todo": "#94A3B8",
+      "in_progress": "#60A5FA",
+      "in_review": "#F0B43C",
+      "done": "#58C78A"
+    },
+    "priority": {
+      "low": "#58C78A",
+      "medium": "#60A5FA",
+      "high": "#F0B43C",
+      "urgent": "#FF3B6B"
+    }
+  },
+  "project_card": {
+    "show_status_badge": true,
+    "show_description": true,
+    "show_created_at": true,
+    "description_max_chars": 80
+  },
+  "task_card": {
+    "show_priority": true,
+    "show_description": true,
+    "show_id_suffix": false,
+    "show_time_limit": true,
+    "description_max_chars": 60
+  },
+  "keybindings": {
+    "quit": ["q"],
+    "move_up": ["up", "k"],
+    "move_down": ["down", "j"],
+    "move_left": ["left", "h"],
+    "move_right": ["right", "l"],
+    "confirm": ["enter"],
+    "new": ["a"],
+    "edit": ["m"],
+    "delete": ["d"],
+    "refresh": ["r"],
+    "back": ["esc"],
+    "view_detail": ["v"],
+    "all_tasks": ["A"]
+  }
+}

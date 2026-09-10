@@ -1,0 +1,76 @@
+# docker-compose.prod.yml — production-style stack: backend + Postgres
+# + Redis, all containerized.
+#
+# `pgdata` has an explicit `name:` — `pmapp_prod_pgdata` — deliberately
+# distinct from dev's `pmapp_dev_pgdata`, so the two environments never
+# share (or silently clobber) each other's data even if both stacks
+# happen to be running on the same machine at once.
+#
+# Credentials/db name default to matching dev (postgres/postgres,
+# pm_app) so this works with zero extra setup for local testing.
+# Override POSTGRES_PASSWORD via a real secret (e.g. an env file passed
+# with --env-file, not committed) before deploying anywhere reachable —
+# postgres/postgres is a dev default, not a production credential.
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+services:
+  postgres:
+    container_name: prod_pmapp_postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-pm_app}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pmapp_prod_network
+
+  redis:
+    container_name: prod_pmapp_redis
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pmapp_prod_network
+
+  backend:
+    container_name: prod_pmapp_backend
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-pm_app}
+      REDIS_URL: redis://redis:6379
+      # Match whatever env var names crates/backend/src/main.rs actually
+      # reads — check .env.example for the authoritative list.
+    ports:
+      - "8080:8080"
+    networks:
+      - pmapp_prod_network
+
+volumes:
+  pgdata:
+    name: pmapp_prod_pgdata
+
+networks:
+  pmapp_prod_network:
+    driver: bridge

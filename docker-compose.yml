@@ -1,0 +1,52 @@
+# docker-compose.yml — local dev stack: Postgres + Redis only.
+# The backend runs natively (`cargo run -p backend`), not containerized
+# here — see docker-compose.prod.yml for the containerized backend.
+#
+# `pgdata` below has an explicit top-level `name:`, so the actual Docker
+# volume is always `pmapp_dev_pgdata` regardless of what this folder is
+# called or gets renamed to. Without this, Compose derives the volume
+# name from the directory name, which is why past renames of this repo
+# (jim-term-pm / jimcast-terminal-pm / pm-app) each silently created a
+# brand-new empty volume and orphaned the old one's data.
+
+services:
+  postgres:
+    container_name: dev_pmapp_postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: pm_app
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pmapp_dev_network
+
+  redis:
+    container_name: dev_pmapp_redis
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pmapp_dev_network
+
+volumes:
+  pgdata:
+    name: pmapp_dev_pgdata
+
+networks:
+  pmapp_dev_network:
+    driver: bridge

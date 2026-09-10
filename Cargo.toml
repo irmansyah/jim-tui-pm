@@ -1,0 +1,28 @@
+# Cargo.toml
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/infrastructure",
+    "crates/backend",
+    "crates/client",
+    "crates/tui",
+    "crates/cli",
+]
+
+# Add this to the root Cargo.toml (the workspace manifest), if it isn't
+# already there. It applies to `cargo build --release` across every
+# crate in the workspace.
+
+[profile.release]
+opt-level = 3       # full optimization
+lto = "thin"        # link-time optimization; "fat" is slower to compile
+                     # but slightly smaller/faster if you want to push further
+codegen-units = 1    # better optimization at the cost of build parallelism
+strip = true         # strip debug symbols from the binary (smaller size)
+panic = "unwind"     # keep unwind (default) unless you specifically want
+                     # "abort" for a smaller binary and don't need
+                     # catch_unwind anywhere — pm-backend's Axum handlers
+                     # generally want unwind so a panicking handler doesn't
+                     # take the whole process down

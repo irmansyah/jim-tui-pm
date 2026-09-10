@@ -1,0 +1,552 @@
+// crates/tui/src/main.rs
+mod app;
+mod config;
+mod keymap;
+mod models_ext;
+mod text_input;
+mod ui;
+
+use std::io;
+use std::time::Duration;
+
+use crossterm::{
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+
+use app::{App, InputMode, PendingDelete, PriorityChoice, Screen};
+use client::ApiClient;
+use keymap::Action;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let (config, config_source) = config::Config::load();
+    match &config_source {
+        Some(path) => eprintln!("pm-tui: loaded config from {}", path.display()),
+        None => eprintln!("pm-tui: no config.json found, using built-in defaults"),
+    }
+
+    let base_url = std::env::var("PM_API_URL").unwrap_or_else(|_| config.api_base_url.clone());
+    let client = ApiClient::new(base_url);
+    let mut app = App::new(client, config);
+    app.refresh_projects().await;
+
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    let result = run_app(&mut terminal, &mut app).await;
+
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
+    terminal.show_cursor()?;
+
+    result
+}
+
+async fn run_app<B: ratatui::backend::Backend>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+) -> anyhow::Result<()> {
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+
+        if event::poll(Duration::from_millis(200))? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                handle_key(app, key.code).await;
+            }
+        }
+
+        if app.should_quit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn handle_key(app: &mut App, key: KeyCode) {
+    match app.input_mode {
+        InputMode::Normal => handle_normal_key(app, key).await,
+        InputMode::NewProjectName => handle_new_project_name_key(app, key).await,
+        InputMode::NewProjectDescription => handle_new_project_description_key(app, key).await,
+        InputMode::TaskTitle => handle_task_title_key(app, key).await,
+        InputMode::TaskDescription => handle_task_description_key(app, key).await,
+        InputMode::TaskPriority => handle_task_priority_key(app, key).await,
+        InputMode::TaskTimeLimit => handle_task_time_limit_key(app, key).await,
+        InputMode::ConfirmDelete => handle_confirm_delete_key(app, key).await,
+        InputMode::TaskDetail => handle_task_detail_key(app, key).await,
+    }
+}
+
+async fn handle_normal_key(app: &mut App, key: KeyCode) {
+    match app.screen {
+        Screen::Projects => handle_projects_normal_key(app, key).await,
+        Screen::Tasks => handle_tasks_normal_key(app, key).await,
+        Screen::AllTasks => handle_all_tasks_normal_key(app, key).await,
+    }
+}
+
+async fn handle_projects_normal_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+
+    if km.matches(Action::Quit, key) {
+        app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::MoveDown, key) {
+        if !app.projects.is_empty() {
+            app.selected_project = (app.selected_project + 1) % app.projects.len();
+        }
+        return;
+    }
+    if km.matches(Action::MoveUp, key) {
+        if !app.projects.is_empty() {
+            app.selected_project = if app.selected_project == 0 {
+                app.projects.len() - 1
+            } else {
+                app.selected_project - 1
+            };
+        }
+        return;
+    }
+    if km.matches(Action::Confirm, key) {
+        if app.current_project_id().is_some() {
+            app.selected_column = 0;
+            app.selected_row = 0;
+            app.refresh_tasks().await;
+            app.screen = Screen::Tasks;
+        }
+        return;
+    }
+    if km.matches(Action::AllTasks, key) {
+        app.all_selected_column = 0;
+        app.all_selected_row = 0;
+        app.refresh_all_tasks().await;
+        app.screen = Screen::AllTasks;
+        return;
+    }
+    if km.matches(Action::New, key) {
+        app.new_project_form.name.clear();
+        app.new_project_form.description.clear();
+        app.input_mode = InputMode::NewProjectName;
+        return;
+    }
+    if km.matches(Action::Delete, key) {
+        if let Some(project) = app.projects.get(app.selected_project) {
+            app.pending_delete = Some(PendingDelete::Project {
+                id: project.id,
+                name: project.name.clone(),
+            });
+            app.input_mode = InputMode::ConfirmDelete;
+        }
+        return;
+    }
+    if km.matches(Action::Refresh, key) {
+        app.refresh_projects().await;
+    }
+}
+
+async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+
+    if km.matches(Action::Quit, key) {
+        app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::Back, key) {
+        app.screen = Screen::Projects;
+        return;
+    }
+    if km.matches(Action::MoveLeft, key) {
+        app.move_column_left();
+        return;
+    }
+    if km.matches(Action::MoveRight, key) {
+        app.move_column_right();
+        return;
+    }
+    if km.matches(Action::MoveUp, key) {
+        app.move_row_up();
+        return;
+    }
+    if km.matches(Action::MoveDown, key) {
+        app.move_row_down();
+        return;
+    }
+    if km.matches(Action::Confirm, key) {
+        if let Some(task) = app.selected_task().cloned() {
+            let next_status = App::next_status(&task.status).to_string();
+            if let Err(e) = app.client.update_task_status(task.id, next_status).await {
+                app.status_message = Some(format!("Update failed: {e}"));
+            }
+            app.refresh_tasks().await;
+            app.focus_task(task.id);
+        }
+        return;
+    }
+    if km.matches(Action::New, key) {
+        app.begin_new_task();
+        return;
+    }
+    if km.matches(Action::Edit, key) {
+        if let Some(task) = app.selected_task().cloned() {
+            app.begin_edit_task(&task);
+        }
+        return;
+    }
+    if km.matches(Action::ViewDetail, key) {
+        if let Some(task) = app.selected_task().cloned() {
+            app.viewing_task = Some(task);
+            app.input_mode = InputMode::TaskDetail;
+        }
+        return;
+    }
+    if km.matches(Action::Delete, key) {
+        if let Some(task) = app.selected_task() {
+            app.pending_delete = Some(PendingDelete::Task {
+                id: task.id,
+                title: task.title.clone(),
+            });
+            app.input_mode = InputMode::ConfirmDelete;
+        }
+        return;
+    }
+    if km.matches(Action::Refresh, key) {
+        app.refresh_tasks().await;
+    }
+}
+
+/// The unified board intentionally has no "new task" binding — creating a
+/// task always happens against a specific project, so that stays on the
+/// per-project Tasks screen. Editing, advancing status, viewing detail,
+/// and deleting all work here the same as on that screen.
+async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+
+    if km.matches(Action::Quit, key) {
+        app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::Back, key) {
+        app.screen = Screen::Projects;
+        return;
+    }
+    if km.matches(Action::MoveLeft, key) {
+        app.move_all_column_left();
+        return;
+    }
+    if km.matches(Action::MoveRight, key) {
+        app.move_all_column_right();
+        return;
+    }
+    if km.matches(Action::MoveUp, key) {
+        app.move_all_row_up();
+        return;
+    }
+    if km.matches(Action::MoveDown, key) {
+        app.move_all_row_down();
+        return;
+    }
+    if km.matches(Action::Confirm, key) {
+        if let Some(task) = app.selected_all_task().cloned() {
+            let next_status = App::next_status(&task.status).to_string();
+            if let Err(e) = app.client.update_task_status(task.id, next_status).await {
+                app.status_message = Some(format!("Update failed: {e}"));
+            }
+            app.refresh_all_tasks().await;
+            app.focus_all_task(task.id);
+        }
+        return;
+    }
+    if km.matches(Action::Edit, key) {
+        if let Some(task) = app.selected_all_task().cloned() {
+            app.begin_edit_task(&task);
+        }
+        return;
+    }
+    if km.matches(Action::ViewDetail, key) {
+        if let Some(task) = app.selected_all_task().cloned() {
+            app.viewing_task = Some(task);
+            app.input_mode = InputMode::TaskDetail;
+        }
+        return;
+    }
+    if km.matches(Action::Delete, key) {
+        if let Some(task) = app.selected_all_task() {
+            app.pending_delete = Some(PendingDelete::Task {
+                id: task.id,
+                title: task.title.clone(),
+            });
+            app.input_mode = InputMode::ConfirmDelete;
+        }
+        return;
+    }
+    if km.matches(Action::Refresh, key) {
+        app.refresh_all_tasks().await;
+    }
+}
+
+async fn handle_new_project_name_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Enter => app.input_mode = InputMode::NewProjectDescription,
+        KeyCode::Esc => app.input_mode = InputMode::Normal,
+        KeyCode::Backspace => app.new_project_form.name.backspace(),
+        KeyCode::Delete => app.new_project_form.name.delete_forward(),
+        KeyCode::Left => app.new_project_form.name.move_left(),
+        KeyCode::Right => app.new_project_form.name.move_right(),
+        KeyCode::Home => app.new_project_form.name.move_home(),
+        KeyCode::End => app.new_project_form.name.move_end(),
+        KeyCode::Char(c) => app.new_project_form.name.insert(c),
+        _ => {}
+    }
+}
+
+async fn handle_new_project_description_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Enter => {
+            let name = app.new_project_form.name.value.trim().to_string();
+            let description = app.new_project_form.description.value.trim().to_string();
+            let description = if description.is_empty() {
+                None
+            } else {
+                Some(description)
+            };
+            if !name.is_empty() {
+                match app.client.create_project(name, description).await {
+                    Ok(_) => app.status_message = Some("Project created".to_string()),
+                    Err(e) => app.status_message = Some(format!("Create failed: {e}")),
+                }
+                app.refresh_projects().await;
+            }
+            app.input_mode = InputMode::Normal;
+        }
+        KeyCode::Esc => app.input_mode = InputMode::Normal,
+        KeyCode::Backspace => app.new_project_form.description.backspace(),
+        KeyCode::Delete => app.new_project_form.description.delete_forward(),
+        KeyCode::Left => app.new_project_form.description.move_left(),
+        KeyCode::Right => app.new_project_form.description.move_right(),
+        KeyCode::Home => app.new_project_form.description.move_home(),
+        KeyCode::End => app.new_project_form.description.move_end(),
+        KeyCode::Char(c) => app.new_project_form.description.insert(c),
+        _ => {}
+    }
+}
+
+// ---------------- Task wizard: title -> description -> priority -> time limit ----------------
+// Used for both "new task" (editing_task_id == None) and "edit task"
+// (editing_task_id == Some(id)); text-entry/navigation keys here are
+// fixed (not remappable) since they need to accept literal typed input.
+
+fn cancel_task_wizard(app: &mut App) {
+    app.input_mode = InputMode::Normal;
+    app.editing_task_id = None;
+}
+
+async fn handle_task_title_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Enter => {
+            if app.task_form.title.value.trim().is_empty() {
+                app.status_message = Some("Task title cannot be empty".to_string());
+                cancel_task_wizard(app);
+            } else {
+                app.input_mode = InputMode::TaskDescription;
+            }
+        }
+        KeyCode::Esc => cancel_task_wizard(app),
+        KeyCode::Backspace => app.task_form.title.backspace(),
+        KeyCode::Delete => app.task_form.title.delete_forward(),
+        KeyCode::Left => app.task_form.title.move_left(),
+        KeyCode::Right => app.task_form.title.move_right(),
+        KeyCode::Home => app.task_form.title.move_home(),
+        KeyCode::End => app.task_form.title.move_end(),
+        KeyCode::Char(c) => app.task_form.title.insert(c),
+        _ => {}
+    }
+}
+
+async fn handle_task_description_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Enter => app.input_mode = InputMode::TaskPriority,
+        KeyCode::Esc => cancel_task_wizard(app),
+        KeyCode::Backspace => app.task_form.description.backspace(),
+        KeyCode::Delete => app.task_form.description.delete_forward(),
+        KeyCode::Left => app.task_form.description.move_left(),
+        KeyCode::Right => app.task_form.description.move_right(),
+        KeyCode::Home => app.task_form.description.move_home(),
+        KeyCode::End => app.task_form.description.move_end(),
+        KeyCode::Char(c) => app.task_form.description.insert(c),
+        _ => {}
+    }
+}
+
+async fn handle_task_priority_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Char('1') => {
+            app.task_form.priority = PriorityChoice::Low;
+            app.input_mode = InputMode::TaskTimeLimit;
+        }
+        KeyCode::Char('2') => {
+            app.task_form.priority = PriorityChoice::Medium;
+            app.input_mode = InputMode::TaskTimeLimit;
+        }
+        KeyCode::Char('3') => {
+            app.task_form.priority = PriorityChoice::High;
+            app.input_mode = InputMode::TaskTimeLimit;
+        }
+        KeyCode::Char('4') => {
+            app.task_form.priority = PriorityChoice::Urgent;
+            app.input_mode = InputMode::TaskTimeLimit;
+        }
+        KeyCode::Left | KeyCode::Char('h') => {
+            app.task_form.priority = app.task_form.priority.prev();
+        }
+        KeyCode::Right | KeyCode::Char('l') => {
+            app.task_form.priority = app.task_form.priority.next();
+        }
+        KeyCode::Enter => app.input_mode = InputMode::TaskTimeLimit,
+        KeyCode::Esc => cancel_task_wizard(app),
+        _ => {}
+    }
+}
+
+async fn handle_task_time_limit_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Char(c) if c.is_ascii_digit() => {
+            if app.task_form.time_limit_input.value.chars().count() < 3 {
+                app.task_form.time_limit_input.insert(c);
+            }
+        }
+        KeyCode::Backspace => app.task_form.time_limit_input.backspace(),
+        KeyCode::Delete => app.task_form.time_limit_input.delete_forward(),
+        KeyCode::Left => app.task_form.time_limit_input.move_left(),
+        KeyCode::Right => app.task_form.time_limit_input.move_right(),
+        KeyCode::Home => app.task_form.time_limit_input.move_home(),
+        KeyCode::End => app.task_form.time_limit_input.move_end(),
+        KeyCode::Enter => submit_task_form(app).await,
+        KeyCode::Esc => cancel_task_wizard(app),
+        _ => {}
+    }
+}
+
+async fn submit_task_form(app: &mut App) {
+    let title = app.task_form.title.value.trim().to_string();
+    let description = {
+        let d = app.task_form.description.value.trim().to_string();
+        if d.is_empty() {
+            None
+        } else {
+            Some(d)
+        }
+    };
+    let priority = Some(app.task_form.priority.as_str().to_string());
+    let time_limit_hours = {
+        let raw = app.task_form.time_limit_input.value.trim();
+        if raw.is_empty() {
+            None
+        } else {
+            raw.parse::<i32>().ok().filter(|h| *h > 0)
+        }
+    };
+
+    if let Some(task_id) = app.editing_task_id {
+        match app
+            .client
+            .update_task(task_id, Some(title), description, None, priority, time_limit_hours)
+            .await
+        {
+            Ok(task) => {
+                app.status_message = Some("Task updated".to_string());
+                match app.screen {
+                    Screen::AllTasks => {
+                        app.refresh_all_tasks().await;
+                        app.focus_all_task(task.id);
+                    }
+                    _ => {
+                        app.refresh_tasks().await;
+                        app.focus_task(task.id);
+                    }
+                }
+            }
+            Err(e) => app.status_message = Some(format!("Update failed: {e}")),
+        }
+    } else if let Some(project_id) = app.current_project_id() {
+        match app
+            .client
+            .create_task(project_id, title, description, priority, time_limit_hours)
+            .await
+        {
+            Ok(task) => {
+                app.status_message = Some("Task created".to_string());
+                app.refresh_tasks().await;
+                app.focus_task(task.id);
+            }
+            Err(e) => app.status_message = Some(format!("Create failed: {e}")),
+        }
+    }
+
+    app.editing_task_id = None;
+    app.input_mode = InputMode::Normal;
+}
+
+// ---------------- Delete confirmation modal (bug #2) ----------------
+// Fixed keys (not remappable), same rationale as the wizard steps above:
+// y/Enter confirms, n/Esc cancels. `app.pending_delete` was populated by
+// whichever *_normal_key handler triggered this instead of deleting
+// immediately.
+
+async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            if let Some(pending) = app.pending_delete.take() {
+                match pending {
+                    PendingDelete::Project { id, .. } => {
+                        match app.client.delete_project(id).await {
+                            Ok(()) => app.status_message = Some("Project deleted".to_string()),
+                            Err(e) => app.status_message = Some(format!("Delete failed: {e}")),
+                        }
+                        app.refresh_projects().await;
+                    }
+                    PendingDelete::Task { id, .. } => {
+                        match app.client.delete_task(id).await {
+                            Ok(()) => app.status_message = Some("Task deleted".to_string()),
+                            Err(e) => app.status_message = Some(format!("Delete failed: {e}")),
+                        }
+                        match app.screen {
+                            Screen::AllTasks => app.refresh_all_tasks().await,
+                            _ => app.refresh_tasks().await,
+                        }
+                    }
+                }
+            }
+            app.input_mode = InputMode::Normal;
+        }
+        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            app.pending_delete = None;
+            app.input_mode = InputMode::Normal;
+        }
+        _ => {}
+    }
+}
+
+// ---------------- Task detail modal (bug #3) ----------------
+// Uses the remappable Back binding (default Esc/Backspace) plus Enter,
+// consistent with how Back is used to leave boards elsewhere.
+
+async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+    if km.matches(Action::Back, key) || key == KeyCode::Enter {
+        app.viewing_task = None;
+        app.input_mode = InputMode::Normal;
+    }
+}

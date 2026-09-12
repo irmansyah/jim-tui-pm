@@ -9,6 +9,7 @@ use ratatui::{
 
 use crate::app::{App, TASK_COLUMNS};
 use crate::config::{Colors, TaskCardLayout};
+use crate::keymap::Action;
 use crate::models_ext::TaskViewExt;
 use crate::ui::theme::{priority_label, task_status_label};
 use client::TaskView;
@@ -25,7 +26,11 @@ pub fn render(f: &mut Frame, app: &App) {
         .map(|id| app.project_name(id))
         .unwrap_or_else(|| "Tasks".to_string());
 
-    let header = Paragraph::new(Line::from(vec![
+    let has_peek = compute_column_slots(app, app.selected_column)
+        .iter()
+        .any(|s| matches!(s, ColumnSlot::Peek(_)));
+
+    let mut header_spans = vec![
         Span::styled(
             format!(" \u{1F5C2}\u{fe0f}  {project_name} "),
             Style::default()
@@ -36,26 +41,22 @@ pub fn render(f: &mut Frame, app: &App) {
             format!("\u{2014} {} tasks", app.tasks.len()),
             Style::default().fg(app.config.colors.text_muted),
         ),
-    ]));
+    ];
+    if has_peek {
+        header_spans.push(Span::styled(
+            "  \u{2194} more columns off-screen",
+            Style::default().fg(app.config.colors.text_muted),
+        ));
+    }
+    let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 
     render_board(f, chunks[1], app);
 
     let footer_text = app.status_message.clone().unwrap_or_else(|| {
         format!(
-            " {}/{} column   {}/{} card   {} advance   {} new   {} edit   {} task list   {} view   {} delete   {} back   {} quit",
-            app.config.keymap.hint(crate::keymap::Action::MoveLeft),
-            app.config.keymap.hint(crate::keymap::Action::MoveRight),
-            app.config.keymap.hint(crate::keymap::Action::MoveUp),
-            app.config.keymap.hint(crate::keymap::Action::MoveDown),
-            app.config.keymap.hint(crate::keymap::Action::Confirm),
-            app.config.keymap.hint(crate::keymap::Action::New),
-            app.config.keymap.hint(crate::keymap::Action::Edit),
-            app.config.keymap.hint(crate::keymap::Action::PickTask),
-            app.config.keymap.hint(crate::keymap::Action::ViewDetail),
-            app.config.keymap.hint(crate::keymap::Action::Delete),
-            app.config.keymap.hint(crate::keymap::Action::Back),
-            app.config.keymap.hint(crate::keymap::Action::Quit),
+            " {} help \u{2014} full keybinding list",
+            app.config.keymap.hint(Action::Help)
         )
     });
     let footer =
@@ -63,20 +64,154 @@ pub fn render(f: &mut Frame, app: &App) {
     f.render_widget(footer, chunks[2]);
 }
 
-fn render_board(f: &mut Frame, area: Rect, app: &App) {
-    let col_constraints = [
-        Constraint::Percentage(25),
-        Constraint::Percentage(25),
-        Constraint::Percentage(25),
-        Constraint::Percentage(25),
-    ];
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(col_constraints)
-        .split(area);
+// ---------------- Column collapsing (config.board.hide_panel) ----------------
 
-    for (col_idx, status) in TASK_COLUMNS.iter().enumerate() {
-        render_column(f, columns[col_idx], app, col_idx, status);
+/// How a Kanban column should render given `config.board.hide_panel`.
+/// The board splits into two groups at that status: whichever group the
+/// cursor isn't currently in collapses into a single peek slot, so the
+/// board's total visible width stays constant regardless of which side
+/// is expanded.
+pub(crate) enum ColumnSlot {
+    Full(usize),
+    /// Collapsed group — carries every column index folded into it, so
+    /// the peek can show a per-status task count for each hidden column.
+    Peek(Vec<usize>),
+}
+
+const PEEK_WIDTH: u16 = 11;
+
+/// Splits `TASK_COLUMNS` at `hide_panel` into group A (before it) and
+/// group B (it, and everything after). Whichever group doesn't contain
+/// `selected_column` collapses to one `Peek` slot; the other renders
+/// each of its columns `Full`. Returns all-`Full` if `hide_panel` is
+/// unset, unrecognized, or names the very first column (nothing to split
+/// into two non-empty groups).
+pub(crate) fn compute_column_slots(app: &App, selected_column: usize) -> Vec<ColumnSlot> {
+    let hide_index = app
+        .config
+        .board
+        .hide_panel
+        .as_deref()
+        .and_then(|s| TASK_COLUMNS.iter().position(|c| *c == s));
+
+    match hide_index {
+        None => (0..TASK_COLUMNS.len()).map(ColumnSlot::Full).collect(),
+        Some(h) if h == 0 || h >= TASK_COLUMNS.len() => {
+            (0..TASK_COLUMNS.len()).map(ColumnSlot::Full).collect()
+        }
+        Some(h) => {
+            let group_a: Vec<usize> = (0..h).collect();
+            let group_b: Vec<usize> = (h..TASK_COLUMNS.len()).collect();
+            if selected_column < h {
+                let mut slots: Vec<ColumnSlot> =
+                    group_a.into_iter().map(ColumnSlot::Full).collect();
+                slots.push(ColumnSlot::Peek(group_b));
+                slots
+            } else {
+                let mut slots = vec![ColumnSlot::Peek(group_a)];
+                slots.extend(group_b.into_iter().map(ColumnSlot::Full));
+                slots
+            }
+        }
+    }
+}
+
+/// Lays out `slots` left to right: `Peek` slots get a fixed narrow
+/// width, `Full` slots evenly split whatever's left.
+pub(crate) fn layout_column_slots(area: Rect, slots: &[ColumnSlot]) -> Vec<Rect> {
+    let full_count = slots
+        .iter()
+        .filter(|s| matches!(s, ColumnSlot::Full(_)))
+        .count()
+        .max(1) as u16;
+    let constraints: Vec<Constraint> = slots
+        .iter()
+        .map(|slot| match slot {
+            ColumnSlot::Peek(_) => Constraint::Length(PEEK_WIDTH.min(area.width)),
+            ColumnSlot::Full(_) => Constraint::Percentage(100 / full_count),
+        })
+        .collect();
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(constraints)
+        .split(area)
+        .iter()
+        .copied()
+        .collect()
+}
+
+/// A collapsed group's placeholder: an arrow pointing toward it (left if
+/// it sits to the left of the expanded columns, right otherwise), plus
+/// one line per hidden status showing its abbreviated label and task
+/// count. `count_fn` is injected so this works for both the per-project
+/// board (`tasks_in_column`) and the unified board (`all_tasks_in_column`).
+pub(crate) fn render_peek_column(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    indices: &[usize],
+    arrow: &str,
+    count_fn: impl Fn(usize) -> usize,
+) {
+    let Some(&first_idx) = indices.first() else {
+        return;
+    };
+    let accent = app.config.colors.task_status(TASK_COLUMNS[first_idx]);
+
+    let block = Block::default()
+        .border_type(BorderType::Rounded)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(accent));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines = vec![Line::from(Span::styled(
+        arrow.to_string(),
+        Style::default().fg(accent).add_modifier(Modifier::BOLD),
+    ))];
+
+    for &idx in indices {
+        if lines.len() as u16 >= inner.height {
+            break;
+        }
+        let status = TASK_COLUMNS[idx];
+        let status_accent = app.config.colors.task_status(status);
+        let count = count_fn(idx);
+        let suffix = format!(" ({count})");
+        let label_budget = (inner.width as usize).saturating_sub(suffix.len());
+        let label: String = task_status_label(status).chars().take(label_budget).collect();
+        lines.push(Line::from(Span::styled(
+            format!("{label}{suffix}"),
+            Style::default().fg(status_accent),
+        )));
+    }
+
+    f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
+}
+
+fn render_board(f: &mut Frame, area: Rect, app: &App) {
+    let slots = compute_column_slots(app, app.selected_column);
+    let rects = layout_column_slots(area, &slots);
+
+    for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
+        match slot {
+            ColumnSlot::Full(col_idx) => {
+                render_column(f, *rect, app, *col_idx, TASK_COLUMNS[*col_idx]);
+            }
+            ColumnSlot::Peek(indices) => {
+                // A peek slot rendered first (i == 0) sits to the left of
+                // the expanded columns, so its arrow points left, back
+                // toward it; rendered last, it sits to the right.
+                let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
+                render_peek_column(f, *rect, app, indices, arrow, |idx| {
+                    app.tasks_in_column(idx).len()
+                });
+            }
+        }
     }
 }
 
@@ -155,6 +290,10 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
     }
 }
 
+/// 2 border rows, 1 title row (always shown), plus one row per enabled
+/// field group — so a config with everything off renders the leanest
+/// possible card (just the title), and one with everything on renders
+/// the fullest.
 pub fn card_height(layout: &TaskCardLayout) -> u16 {
     let mut h: u16 = 3; // 2 borders + title
     if layout.show_priority || layout.show_id_suffix || layout.show_time_limit {
@@ -280,7 +419,11 @@ pub fn render_task_card(
 }
 
 /// Builds a `Line` for `value` with the character at `cursor` rendered in
-/// reverse video. Shared with the task form modal for its text fields.
+/// reverse video (a visible block cursor), rather than always appending
+/// a `█` at the end regardless of actual cursor position. If the cursor
+/// sits at the end of the value (the common case while typing), a
+/// trailing reversed space stands in for it. Shared with the task form
+/// modal for its text fields.
 pub(crate) fn cursor_line(value: &str, cursor: usize, base_style: Style) -> Line<'static> {
     let chars: Vec<char> = value.chars().collect();
 

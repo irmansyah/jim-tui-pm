@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# migrate-volumes.sh
+# scripts/migrate-volumes.sh
 #
 # Run this from the repo root, BEFORE replacing docker-compose.yml /
 # docker-compose.prod.yml with the updated versions that use explicit

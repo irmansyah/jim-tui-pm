@@ -38,6 +38,9 @@
     "show_time_limit": true,
     "description_max_chars": 60
   },
+  "board": {
+    "hide_panel": "in_review"
+  },
   "keybindings": {
     "quit": ["q"],
     "move_up": ["up", "k"],

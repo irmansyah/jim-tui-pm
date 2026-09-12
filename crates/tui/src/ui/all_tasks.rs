@@ -1,7 +1,7 @@
 // crates/tui/src/ui/all_tasks.rs
 
 use ratatui::{
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph},
@@ -10,7 +10,10 @@ use ratatui::{
 
 use crate::app::{App, TASK_COLUMNS};
 use crate::keymap::Action;
-use crate::ui::tasks::{card_height, render_task_card};
+use crate::ui::tasks::{
+    card_height, compute_column_slots, layout_column_slots, render_peek_column, render_task_card,
+    ColumnSlot,
+};
 use crate::ui::theme::task_status_label;
 
 pub fn render(f: &mut Frame, app: &App) {
@@ -20,7 +23,11 @@ pub fn render(f: &mut Frame, app: &App) {
         .constraints([Constraint::Length(1), Constraint::Min(3), Constraint::Length(2)])
         .split(size);
 
-    let header = Paragraph::new(Line::from(vec![
+    let has_peek = compute_column_slots(app, app.all_selected_column)
+        .iter()
+        .any(|s| matches!(s, ColumnSlot::Peek(_)));
+
+    let mut header_spans = vec![
         Span::styled(
             " \u{1F4CA} All Projects \u{2014} Tasks ",
             Style::default()
@@ -31,24 +38,22 @@ pub fn render(f: &mut Frame, app: &App) {
             format!("({} total)", app.all_tasks.len()),
             Style::default().fg(app.config.colors.text_muted),
         ),
-    ]));
+    ];
+    if has_peek {
+        header_spans.push(Span::styled(
+            "  \u{2194} more columns off-screen",
+            Style::default().fg(app.config.colors.text_muted),
+        ));
+    }
+    let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 
     render_board(f, chunks[1], app);
 
     let footer_text = app.status_message.clone().unwrap_or_else(|| {
         format!(
-            " {}/{} column   {}/{} card   {} advance   {} edit   {} view   {} delete   {} back to projects   {} quit",
-            app.config.keymap.hint(Action::MoveLeft),
-            app.config.keymap.hint(Action::MoveRight),
-            app.config.keymap.hint(Action::MoveUp),
-            app.config.keymap.hint(Action::MoveDown),
-            app.config.keymap.hint(Action::Confirm),
-            app.config.keymap.hint(Action::Edit),
-            app.config.keymap.hint(Action::ViewDetail),
-            app.config.keymap.hint(Action::Delete),
-            app.config.keymap.hint(Action::Back),
-            app.config.keymap.hint(Action::Quit),
+            " {} help \u{2014} full keybinding list",
+            app.config.keymap.hint(Action::Help)
         )
     });
     let footer =
@@ -57,13 +62,21 @@ pub fn render(f: &mut Frame, app: &App) {
 }
 
 fn render_board(f: &mut Frame, area: Rect, app: &App) {
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(25); 4])
-        .split(area);
+    let slots = compute_column_slots(app, app.all_selected_column);
+    let rects = layout_column_slots(area, &slots);
 
-    for (col_idx, status) in TASK_COLUMNS.iter().enumerate() {
-        render_column(f, columns[col_idx], app, col_idx, status);
+    for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
+        match slot {
+            ColumnSlot::Full(col_idx) => {
+                render_column(f, *rect, app, *col_idx, TASK_COLUMNS[*col_idx]);
+            }
+            ColumnSlot::Peek(indices) => {
+                let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
+                render_peek_column(f, *rect, app, indices, arrow, |idx| {
+                    app.all_tasks_in_column(idx).len()
+                });
+            }
+        }
     }
 }
 
@@ -100,7 +113,7 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
 
     if tasks.is_empty() {
         let empty = Paragraph::new("\u{2014} empty \u{2014}")
-            .alignment(Alignment::Center)
+            .alignment(ratatui::layout::Alignment::Center)
             .style(Style::default().fg(app.config.colors.text_muted));
         f.render_widget(
             empty,

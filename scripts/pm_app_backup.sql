@@ -1,3 +1,4 @@
+-- scripts/pm_app_backup.sql
 --
 -- PostgreSQL database dump
 --

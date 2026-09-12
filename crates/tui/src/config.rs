@@ -36,6 +36,7 @@ pub struct Config {
     pub colors: Colors,
     pub project_card: ProjectCardLayout,
     pub task_card: TaskCardLayout,
+    pub board: BoardLayout,
     pub keymap: Keymap,
 }
 
@@ -90,6 +91,11 @@ pub struct TaskCardLayout {
     pub description_max_chars: usize,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct BoardLayout {
+    pub hide_panel: Option<String>,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -97,6 +103,7 @@ impl Default for Config {
             colors: Colors::default(),
             project_card: ProjectCardLayout::default(),
             task_card: TaskCardLayout::default(),
+            board: BoardLayout::default(),
             keymap: Keymap::default(),
         }
     }
@@ -171,6 +178,7 @@ struct RawConfig {
     theme: RawTheme,
     project_card: RawProjectCard,
     task_card: RawTaskCard,
+    board: RawBoard,
     keybindings: RawKeymap,
 }
 
@@ -207,6 +215,12 @@ struct RawTaskCard {
     show_id_suffix: Option<bool>,
     show_time_limit: Option<bool>,
     description_max_chars: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RawBoard {
+    hide_panel: Option<String>,
 }
 
 fn parse_color(hex: &str) -> Option<Color> {
@@ -279,6 +293,13 @@ impl Config {
         }
         if let Some(v) = raw.task_card.description_max_chars {
             cfg.task_card.description_max_chars = v;
+        }
+
+        if let Some(v) = raw.board.hide_panel {
+            let v = v.trim().to_string();
+            if !v.is_empty() {
+                cfg.board.hide_panel = Some(v);
+            }
         }
 
         cfg.keymap = Keymap::from_raw(raw.keybindings);

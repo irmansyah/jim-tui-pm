@@ -51,6 +51,12 @@
     "refresh": ["r"],
     "back": ["esc"],
     "view_detail": ["v"],
-    "all_tasks": ["A"]
+    "all_tasks": ["A"],
+    "cycle_sort": ["s"],
+    "toggle_sort_reverse": ["R"],
+    "reorder_up": ["K"],
+    "reorder_down": ["J"],
+    "pick_task": ["p"],
+    "help": ["?"]
   }
 }

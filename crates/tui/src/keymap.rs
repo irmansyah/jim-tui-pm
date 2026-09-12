@@ -30,16 +30,12 @@ pub enum Action {
     Back,
     AllTasks,
     ViewDetail,
-    /// Cycles the Projects screen's sort mode (date -> alphabetical -> manual).
     CycleSort,
-    /// Flips the current sort mode's direction.
     ToggleSortReverse,
-    /// Manual-sort only: nudges the selected project earlier in the list.
     ReorderUp,
-    /// Manual-sort only: nudges the selected project later in the list.
     ReorderDown,
-    /// Opens the "pick a task to edit" popup.
     PickTask,
+    Help,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +103,7 @@ impl Default for Keymap {
         bindings.insert(Action::ReorderUp, vec![KeyCode::Char('K')]);
         bindings.insert(Action::ReorderDown, vec![KeyCode::Char('J')]);
         bindings.insert(Action::PickTask, vec![KeyCode::Char('p')]);
+        bindings.insert(Action::Help, vec![KeyCode::Char('?')]);
         Self { bindings }
     }
 }

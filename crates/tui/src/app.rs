@@ -8,33 +8,35 @@ use crate::calendar::CalendarState;
 use crate::config::Config;
 use crate::text_input::TextInput;
 
+/// Kanban column order — index into this array is the "column" the rest
+/// of the app refers to.
 pub const TASK_COLUMNS: [&str; 4] = ["todo", "in_progress", "in_review", "done"];
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Screen {
     Projects,
+    /// Per-project Kanban board.
     Tasks,
+    /// Unified board showing every task from every project, tagged with
+    /// `[project name]` on each card.
     AllTasks,
 }
 
+/// Modal/overlay states. `Normal` means whichever `Screen` is active is
+/// taking input directly; every other variant is a popup drawn on top of
+/// the screen underneath (see `ui::draw`), which keeps rendering as-is
+/// while the popup has focus.
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum InputMode {
     Normal,
     NewProjectName,
     NewProjectDescription,
-    TaskTitle,
-    TaskDescription,
-    TaskPriority,
-    TaskTimeLimit,
-    /// Calendar step for the task's start date/hour.
-    TaskStartDate,
-    /// Calendar step for the task's end date/hour.
-    TaskEndDate,
+    TaskForm,
+    TaskFormCalendar,
     ConfirmDelete,
     TaskDetail,
-    /// Popup list of tasks to choose which one to edit — see
-    /// `App::open_task_picker`.
     TaskPicker,
+    Help,
 }
 
 #[derive(Default)]
@@ -43,6 +45,8 @@ pub struct NewProjectForm {
     pub description: TextInput,
 }
 
+/// The priority picker shown in the task form — Trello calls these
+/// "labels"; we render them the same way (colored chips).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PriorityChoice {
     Low,
@@ -113,23 +117,76 @@ impl PriorityChoice {
     }
 }
 
+/// Shared state for both the "new task" and "edit task" forms.
 #[derive(Default)]
 pub struct TaskForm {
     pub title: TextInput,
     pub description: TextInput,
     pub priority: PriorityChoice,
+    /// Raw digits typed for the time-limit field; parsed to hours on submit.
     pub time_limit_input: TextInput,
     pub start_date: Option<NaiveDateTime>,
     pub end_date: Option<NaiveDateTime>,
 }
 
+/// Which field in `TaskForm` currently has keyboard focus. Tab/Shift+Tab
+/// cycle through these in order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskFormField {
+    Title,
+    Description,
+    Priority,
+    TimeLimit,
+    StartDate,
+    EndDate,
+}
+
+impl TaskFormField {
+    pub fn next(&self) -> Self {
+        use TaskFormField::*;
+        match self {
+            Title => Description,
+            Description => Priority,
+            Priority => TimeLimit,
+            TimeLimit => StartDate,
+            StartDate => EndDate,
+            EndDate => Title,
+        }
+    }
+
+    pub fn prev(&self) -> Self {
+        use TaskFormField::*;
+        match self {
+            Title => EndDate,
+            Description => Title,
+            Priority => Description,
+            TimeLimit => Priority,
+            StartDate => TimeLimit,
+            EndDate => StartDate,
+        }
+    }
+}
+
+/// Which of the two date fields the calendar sub-popup is currently
+/// editing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskDateField {
+    Start,
+    End,
+}
+
+/// What's about to be deleted, held while `InputMode::ConfirmDelete` is
+/// showing its "are you sure?" modal. Carries just enough to (a) prompt
+/// with a human-readable name and (b) perform the actual delete once
+/// confirmed.
 pub enum PendingDelete {
     Project { id: Uuid, name: String },
     Task { id: Uuid, title: String },
 }
 
-/// How the Projects screen orders its cards. `Manual` uses `App::manual_order`,
-/// which the user edits directly with the reorder keys.
+/// How the Projects screen orders its cards. `Manual` uses
+/// `App::manual_order`, which the user edits directly with the reorder
+/// keys; the other two are computed on the fly from `App::projects`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProjectSortMode {
     DateCreated,
@@ -170,10 +227,14 @@ pub struct App {
     /// so switching into Manual mode doesn't lose a project.
     pub manual_order: Vec<Uuid>,
 
+    // Per-project Kanban board state.
     pub tasks: Vec<TaskView>,
     pub selected_column: usize,
     pub selected_row: usize,
 
+    // Unified "all projects" board state — kept separate from the
+    // per-project board above so switching between the two doesn't
+    // clobber either selection.
     pub all_tasks: Vec<TaskView>,
     pub all_selected_column: usize,
     pub all_selected_row: usize,
@@ -184,15 +245,30 @@ pub struct App {
     pub editing_project_id: Option<Uuid>,
 
     pub task_form: TaskForm,
+    /// Which `TaskForm` field currently has keyboard focus.
+    pub task_form_field: TaskFormField,
+    /// `Some(id)` while the task form is editing an existing task;
+    /// `None` while it's creating a new one.
     pub editing_task_id: Option<Uuid>,
+
     pub calendar: CalendarState,
+    /// Set while `TaskFormCalendar` is open, so confirming/clearing the
+    /// calendar knows which `TaskForm` field to write back to.
+    pub calendar_target: Option<TaskDateField>,
 
     /// Snapshot of tasks shown in the "pick a task to edit" popup, plus
     /// the currently highlighted row.
     pub task_picker: Vec<TaskView>,
     pub task_picker_selected: usize,
 
+    /// Set right before entering `InputMode::ConfirmDelete`; consumed
+    /// (via `.take()`) when the user confirms or cancels.
     pub pending_delete: Option<PendingDelete>,
+
+    /// The task currently shown in the full-detail modal, if any. A
+    /// snapshot taken when the modal was opened — not live-updated while
+    /// it's showing, which is fine since nothing else can mutate state
+    /// while the modal has input focus.
     pub viewing_task: Option<TaskView>,
 
     pub status_message: Option<String>,
@@ -220,8 +296,10 @@ impl App {
             new_project_form: NewProjectForm::default(),
             editing_project_id: None,
             task_form: TaskForm::default(),
+            task_form_field: TaskFormField::Title,
             editing_task_id: None,
             calendar: CalendarState::default(),
+            calendar_target: None,
             task_picker: Vec::new(),
             task_picker_selected: 0,
             pending_delete: None,
@@ -246,8 +324,8 @@ impl App {
     }
 
     pub async fn refresh_tasks(&mut self) {
-        if let Some(project) = self.projects.get(self.selected_project) {
-            match self.client.list_tasks(project.id).await {
+        if let Some(project_id) = self.current_project_id() {
+            match self.client.list_tasks(project_id).await {
                 Ok(tasks) => {
                     self.tasks = tasks;
                     self.clamp_task_selection();
@@ -275,6 +353,9 @@ impl App {
             .map(|p| p.id)
     }
 
+    /// Project name for a given id, for the `[project name]` tag on the
+    /// unified board. Falls back to a short id if the project isn't in
+    /// the currently loaded list (shouldn't normally happen).
     pub fn project_name(&self, project_id: Uuid) -> String {
         self.projects
             .iter()
@@ -320,6 +401,9 @@ impl App {
         list
     }
 
+    /// Keeps `manual_order` in sync with `projects`: drops ids that no
+    /// longer exist, appends any new ones at the end so nothing loaded
+    /// is ever missing from Manual mode.
     fn sync_manual_order(&mut self) {
         self.manual_order.retain(|id| self.projects.iter().any(|p| p.id == *id));
         for p in &self.projects {
@@ -345,6 +429,8 @@ impl App {
         if self.sort_mode != ProjectSortMode::Manual {
             return;
         }
+        // `ids` here is in *displayed* order (already reversed if
+        // sort_reverse is set), so the swap matches what's on screen.
         let mut ids: Vec<Uuid> = self.display_projects().iter().map(|p| p.id).collect();
         let idx = self.selected_project as i32;
         let new_idx = idx + direction;
@@ -353,22 +439,26 @@ impl App {
         }
         ids.swap(idx as usize, new_idx as usize);
         if self.sort_reverse {
-            // `ids` is currently in displayed (possibly reversed) order;
-            // manual_order is always stored un-reversed.
+            // manual_order is always stored un-reversed; undo the display
+            // reversal before persisting.
             ids.reverse();
         }
         self.manual_order = ids;
         self.selected_project = new_idx as usize;
     }
 
-    // ---------------- Project edit ----------------
+    // ---------------- Project create/edit ----------------
 
+    /// Resets the form for creating a new project and switches into the
+    /// name-entry step.
     pub fn begin_new_project(&mut self) {
         self.new_project_form = NewProjectForm::default();
         self.editing_project_id = None;
         self.input_mode = InputMode::NewProjectName;
     }
 
+    /// Pre-fills the form with an existing project's values (editing
+    /// walks the same two steps as creating, just pre-populated).
     pub fn begin_edit_project(&mut self, project: &ProjectView) {
         self.new_project_form = NewProjectForm {
             name: TextInput::from_string(project.name.clone()),
@@ -378,19 +468,20 @@ impl App {
         self.input_mode = InputMode::NewProjectName;
     }
 
-    // ---------------- Task wizard (create + edit) ----------------
+    // ---------------- Task form (create + edit) ----------------
 
+    /// Resets the form for creating a new task in the current project.
     pub fn begin_new_task(&mut self) {
         self.task_form = TaskForm::default();
         self.editing_task_id = None;
-        self.input_mode = InputMode::TaskTitle;
+        self.task_form_field = TaskFormField::Title;
+        self.input_mode = InputMode::TaskForm;
     }
 
+    /// Pre-fills the form with an existing task's values. Cursor for
+    /// each text field starts at the end of the pre-filled value.
     pub fn begin_edit_task(&mut self, task: &TaskView) {
-        let start_date = task
-            .start_date
-            .as_deref()
-            .and_then(parse_rfc3339_naive);
+        let start_date = task.start_date.as_deref().and_then(parse_rfc3339_naive);
         let end_date = task.end_date.as_deref().and_then(parse_rfc3339_naive);
 
         self.task_form = TaskForm {
@@ -406,28 +497,77 @@ impl App {
             end_date,
         };
         self.editing_task_id = Some(task.id);
-        self.input_mode = InputMode::TaskTitle;
+        self.task_form_field = TaskFormField::Title;
+        self.input_mode = InputMode::TaskForm;
     }
 
-    /// Enters the start-date calendar step, seeding the cursor on the
-    /// existing start date if there is one, otherwise "now".
-    pub fn enter_start_date_step(&mut self) {
-        self.calendar = CalendarState::from_option(self.task_form.start_date, Utc::now().naive_utc());
-        self.input_mode = InputMode::TaskStartDate;
+    // ---------------- Calendar sub-popup ----------------
+
+    /// Opens the calendar sub-popup for whichever date field currently
+    /// has focus in the form. Seeds the cursor on the existing value if
+    /// there is one — falling back to "now" for start date, or the
+    /// just-picked start date (else "now") for end date. No-op if focus
+    /// isn't on a date field.
+    pub fn open_date_picker(&mut self) {
+        let target = match self.task_form_field {
+            TaskFormField::StartDate => TaskDateField::Start,
+            TaskFormField::EndDate => TaskDateField::End,
+            _ => return,
+        };
+        let (existing, fallback) = match target {
+            TaskDateField::Start => (self.task_form.start_date, Utc::now().naive_utc()),
+            TaskDateField::End => (
+                self.task_form.end_date,
+                self.task_form.start_date.unwrap_or_else(|| Utc::now().naive_utc()),
+            ),
+        };
+        self.calendar = CalendarState::from_option(existing, fallback);
+        self.calendar_target = Some(target);
+        self.input_mode = InputMode::TaskFormCalendar;
     }
 
-    /// Enters the end-date calendar step, seeding on the existing end
-    /// date, else the just-picked start date, else "now".
-    pub fn enter_end_date_step(&mut self) {
-        let fallback = self.task_form.start_date.unwrap_or_else(|| Utc::now().naive_utc());
-        self.calendar = CalendarState::from_option(self.task_form.end_date, fallback);
-        self.input_mode = InputMode::TaskEndDate;
+    /// Writes the calendar's current cursor into whichever field opened
+    /// it, then returns to the form.
+    pub fn confirm_calendar_date(&mut self) {
+        let dt = self.calendar.to_naive_datetime();
+        match self.calendar_target {
+            Some(TaskDateField::Start) => self.task_form.start_date = Some(dt),
+            Some(TaskDateField::End) => self.task_form.end_date = Some(dt),
+            None => {}
+        }
+        self.calendar_target = None;
+        self.input_mode = InputMode::TaskForm;
+    }
+
+    /// Clears whichever field opened the calendar (from inside the
+    /// calendar sub-popup), then returns to the form.
+    pub fn clear_calendar_date(&mut self) {
+        match self.calendar_target {
+            Some(TaskDateField::Start) => self.task_form.start_date = None,
+            Some(TaskDateField::End) => self.task_form.end_date = None,
+            None => {}
+        }
+        self.calendar_target = None;
+        self.input_mode = InputMode::TaskForm;
+    }
+
+    /// Clears whichever date field currently has focus directly from the
+    /// form, skipping the calendar entirely. No-op if focus isn't on a
+    /// date field.
+    pub fn clear_focused_date(&mut self) {
+        match self.task_form_field {
+            TaskFormField::StartDate => self.task_form.start_date = None,
+            TaskFormField::EndDate => self.task_form.end_date = None,
+            _ => {}
+        }
     }
 
     // ---------------- Task picker (edit-in-one-place popup) ----------------
 
     /// Opens the "choose a task to edit" popup, listing whichever board
     /// is currently visible (per-project board or the unified one).
+    /// Selecting an entry there opens the same `TaskForm` as pressing
+    /// Edit directly on a card would.
     pub fn open_task_picker(&mut self) {
         self.task_picker = match self.screen {
             Screen::AllTasks => self.all_tasks.clone(),
@@ -439,6 +579,7 @@ impl App {
 
     // ---------------- Per-project Kanban board ----------------
 
+    /// Tasks belonging to a given Kanban column, in list order.
     pub fn tasks_in_column(&self, column: usize) -> Vec<&TaskView> {
         let status = TASK_COLUMNS[column];
         self.tasks.iter().filter(|t| t.status == status).collect()
@@ -450,6 +591,8 @@ impl App {
             .copied()
     }
 
+    /// Keeps `selected_row` in bounds after the task list changes shape
+    /// (create/delete/status-change all reshuffle column membership).
     pub fn clamp_task_selection(&mut self) {
         let len = self.tasks_in_column(self.selected_column).len();
         if len == 0 {
@@ -459,6 +602,8 @@ impl App {
         }
     }
 
+    /// After a task moves to a new status, follow it to its new column so
+    /// the cursor doesn't jump somewhere unrelated.
     pub fn focus_task(&mut self, id: Uuid) {
         for (col, status) in TASK_COLUMNS.iter().enumerate() {
             if let Some(row) = self

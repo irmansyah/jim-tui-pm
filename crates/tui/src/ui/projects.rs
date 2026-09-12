@@ -7,6 +7,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::datetime::format_dt;
 use crate::app::{App, InputMode};
 use crate::config::ProjectCardLayout;
 use crate::keymap::Action;
@@ -212,7 +213,7 @@ fn render_cards(f: &mut Frame, area: Rect, app: &App) {
 
         if layout.show_created_at {
             let created_line = Paragraph::new(Line::from(Span::styled(
-                format!(" Created {}", project.created_at),
+                format!(" Created {}", format_dt(&project.created_at)),
                 Style::default().fg(app.config.colors.text_muted),
             )));
             f.render_widget(

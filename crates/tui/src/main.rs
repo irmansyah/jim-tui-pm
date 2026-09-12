@@ -2,6 +2,7 @@
 mod app;
 mod calendar;
 mod config;
+mod datetime;
 mod keymap;
 mod models_ext;
 mod text_input;
@@ -10,7 +11,7 @@ mod ui;
 use std::io;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
@@ -18,7 +19,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 
-use app::{App, InputMode, PendingDelete, PriorityChoice, Screen};
+use app::{App, InputMode, PendingDelete, PriorityChoice, Screen, TaskFormField};
 use client::ApiClient;
 use keymap::Action;
 
@@ -82,15 +83,12 @@ async fn handle_key(app: &mut App, key: KeyCode) {
         InputMode::Normal => handle_normal_key(app, key).await,
         InputMode::NewProjectName => handle_new_project_name_key(app, key).await,
         InputMode::NewProjectDescription => handle_new_project_description_key(app, key).await,
-        InputMode::TaskTitle => handle_task_title_key(app, key).await,
-        InputMode::TaskDescription => handle_task_description_key(app, key).await,
-        InputMode::TaskPriority => handle_task_priority_key(app, key).await,
-        InputMode::TaskTimeLimit => handle_task_time_limit_key(app, key).await,
-        InputMode::TaskStartDate => handle_calendar_key(app, key, DateField::Start).await,
-        InputMode::TaskEndDate => handle_calendar_key(app, key, DateField::End).await,
+        InputMode::TaskForm => handle_task_form_key(app, key).await,
+        InputMode::TaskFormCalendar => handle_task_form_calendar_key(app, key).await,
         InputMode::ConfirmDelete => handle_confirm_delete_key(app, key).await,
         InputMode::TaskDetail => handle_task_detail_key(app, key).await,
         InputMode::TaskPicker => handle_task_picker_key(app, key).await,
+        InputMode::Help => handle_help_key(app, key).await,
     }
 }
 
@@ -107,6 +105,10 @@ async fn handle_projects_normal_key(app: &mut App, key: KeyCode) {
 
     if km.matches(Action::Quit, key) {
         app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::Help, key) {
+        app.input_mode = InputMode::Help;
         return;
     }
     if km.matches(Action::MoveDown, key) {
@@ -266,6 +268,10 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
 }
 
+/// The unified board intentionally has no "new task" binding — creating a
+/// task always happens against a specific project, so that stays on the
+/// per-project Tasks screen. Editing, advancing status, viewing detail,
+/// picking, and deleting all work here the same as on that screen.
 async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
 
@@ -400,112 +406,89 @@ async fn handle_new_project_description_key(app: &mut App, key: KeyCode) {
     }
 }
 
-// ---------------- Task wizard: title -> description -> priority -> time limit -> start date -> end date ----------------
+// ---------------- Task form (single popup, all fields) ----------------
+// Used for both "new task" (editing_task_id == None) and "edit task"
+// (editing_task_id == Some(id)).
 
-fn cancel_task_wizard(app: &mut App) {
+fn cancel_task_form(app: &mut App) {
     app.input_mode = InputMode::Normal;
     app.editing_task_id = None;
 }
 
-async fn handle_task_title_key(app: &mut App, key: KeyCode) {
+/// Tab/Shift+Tab move focus between the six fields; Enter either opens
+/// the calendar (on a date field) or saves the whole form (everywhere
+/// else); Esc discards the form and closes. Each field's own keys
+/// (typing, priority left/right/1-4, digits for time limit, 'c' to clear
+/// a date) only apply while that field has focus.
+async fn handle_task_form_key(app: &mut App, key: KeyCode) {
     match key {
-        KeyCode::Enter => {
-            if app.task_form.title.value.trim().is_empty() {
-                app.status_message = Some("Task title cannot be empty".to_string());
-                cancel_task_wizard(app);
-            } else {
-                app.input_mode = InputMode::TaskDescription;
+        KeyCode::Esc => cancel_task_form(app),
+        KeyCode::Tab => app.task_form_field = app.task_form_field.next(),
+        KeyCode::BackTab => app.task_form_field = app.task_form_field.prev(),
+        KeyCode::Enter => match app.task_form_field {
+            TaskFormField::StartDate | TaskFormField::EndDate => app.open_date_picker(),
+            _ => submit_task_form(app).await,
+        },
+        _ => match app.task_form_field {
+            TaskFormField::Title => match key {
+                KeyCode::Backspace => app.task_form.title.backspace(),
+                KeyCode::Delete => app.task_form.title.delete_forward(),
+                KeyCode::Left => app.task_form.title.move_left(),
+                KeyCode::Right => app.task_form.title.move_right(),
+                KeyCode::Home => app.task_form.title.move_home(),
+                KeyCode::End => app.task_form.title.move_end(),
+                KeyCode::Char(c) => app.task_form.title.insert(c),
+                _ => {}
+            },
+            TaskFormField::Description => match key {
+                KeyCode::Backspace => app.task_form.description.backspace(),
+                KeyCode::Delete => app.task_form.description.delete_forward(),
+                KeyCode::Left => app.task_form.description.move_left(),
+                KeyCode::Right => app.task_form.description.move_right(),
+                KeyCode::Home => app.task_form.description.move_home(),
+                KeyCode::End => app.task_form.description.move_end(),
+                KeyCode::Char(c) => app.task_form.description.insert(c),
+                _ => {}
+            },
+            TaskFormField::Priority => match key {
+                KeyCode::Left | KeyCode::Char('h') => {
+                    app.task_form.priority = app.task_form.priority.prev();
+                }
+                KeyCode::Right | KeyCode::Char('l') => {
+                    app.task_form.priority = app.task_form.priority.next();
+                }
+                KeyCode::Char('1') => app.task_form.priority = PriorityChoice::Low,
+                KeyCode::Char('2') => app.task_form.priority = PriorityChoice::Medium,
+                KeyCode::Char('3') => app.task_form.priority = PriorityChoice::High,
+                KeyCode::Char('4') => app.task_form.priority = PriorityChoice::Urgent,
+                _ => {}
+            },
+            TaskFormField::TimeLimit => match key {
+                KeyCode::Char(c) if c.is_ascii_digit() => {
+                    if app.task_form.time_limit_input.value.chars().count() < 3 {
+                        app.task_form.time_limit_input.insert(c);
+                    }
+                }
+                KeyCode::Backspace => app.task_form.time_limit_input.backspace(),
+                KeyCode::Delete => app.task_form.time_limit_input.delete_forward(),
+                KeyCode::Left => app.task_form.time_limit_input.move_left(),
+                KeyCode::Right => app.task_form.time_limit_input.move_right(),
+                KeyCode::Home => app.task_form.time_limit_input.move_home(),
+                KeyCode::End => app.task_form.time_limit_input.move_end(),
+                _ => {}
+            },
+            TaskFormField::StartDate | TaskFormField::EndDate => {
+                if key == KeyCode::Char('c') {
+                    app.clear_focused_date();
+                }
             }
-        }
-        KeyCode::Esc => cancel_task_wizard(app),
-        KeyCode::Backspace => app.task_form.title.backspace(),
-        KeyCode::Delete => app.task_form.title.delete_forward(),
-        KeyCode::Left => app.task_form.title.move_left(),
-        KeyCode::Right => app.task_form.title.move_right(),
-        KeyCode::Home => app.task_form.title.move_home(),
-        KeyCode::End => app.task_form.title.move_end(),
-        KeyCode::Char(c) => app.task_form.title.insert(c),
-        _ => {}
+        },
     }
 }
 
-async fn handle_task_description_key(app: &mut App, key: KeyCode) {
-    match key {
-        KeyCode::Enter => app.input_mode = InputMode::TaskPriority,
-        KeyCode::Esc => cancel_task_wizard(app),
-        KeyCode::Backspace => app.task_form.description.backspace(),
-        KeyCode::Delete => app.task_form.description.delete_forward(),
-        KeyCode::Left => app.task_form.description.move_left(),
-        KeyCode::Right => app.task_form.description.move_right(),
-        KeyCode::Home => app.task_form.description.move_home(),
-        KeyCode::End => app.task_form.description.move_end(),
-        KeyCode::Char(c) => app.task_form.description.insert(c),
-        _ => {}
-    }
-}
-
-async fn handle_task_priority_key(app: &mut App, key: KeyCode) {
-    match key {
-        KeyCode::Char('1') => {
-            app.task_form.priority = PriorityChoice::Low;
-            app.input_mode = InputMode::TaskTimeLimit;
-        }
-        KeyCode::Char('2') => {
-            app.task_form.priority = PriorityChoice::Medium;
-            app.input_mode = InputMode::TaskTimeLimit;
-        }
-        KeyCode::Char('3') => {
-            app.task_form.priority = PriorityChoice::High;
-            app.input_mode = InputMode::TaskTimeLimit;
-        }
-        KeyCode::Char('4') => {
-            app.task_form.priority = PriorityChoice::Urgent;
-            app.input_mode = InputMode::TaskTimeLimit;
-        }
-        KeyCode::Left | KeyCode::Char('h') => {
-            app.task_form.priority = app.task_form.priority.prev();
-        }
-        KeyCode::Right | KeyCode::Char('l') => {
-            app.task_form.priority = app.task_form.priority.next();
-        }
-        KeyCode::Enter => app.input_mode = InputMode::TaskTimeLimit,
-        KeyCode::Esc => cancel_task_wizard(app),
-        _ => {}
-    }
-}
-
-async fn handle_task_time_limit_key(app: &mut App, key: KeyCode) {
-    match key {
-        KeyCode::Char(c) if c.is_ascii_digit() => {
-            if app.task_form.time_limit_input.value.chars().count() < 3 {
-                app.task_form.time_limit_input.insert(c);
-            }
-        }
-        KeyCode::Backspace => app.task_form.time_limit_input.backspace(),
-        KeyCode::Delete => app.task_form.time_limit_input.delete_forward(),
-        KeyCode::Left => app.task_form.time_limit_input.move_left(),
-        KeyCode::Right => app.task_form.time_limit_input.move_right(),
-        KeyCode::Home => app.task_form.time_limit_input.move_home(),
-        KeyCode::End => app.task_form.time_limit_input.move_end(),
-        KeyCode::Enter => app.enter_start_date_step(),
-        KeyCode::Esc => cancel_task_wizard(app),
-        _ => {}
-    }
-}
-
-// ---------------- Calendar steps (start date / end date) ----------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DateField {
-    Start,
-    End,
-}
-
-/// Left/Right/Up/Down navigate the day grid (or the hour, once Tab has
-/// switched into hour-picking); PageUp/PageDown change month; 'c' clears
-/// the date for this field (skips it); Enter confirms and advances;
-/// Esc cancels the whole wizard, matching every other step.
-async fn handle_calendar_key(app: &mut App, key: KeyCode, which: DateField) {
+/// The calendar sub-popup opened from a date field. Esc here only backs
+/// out to the form — it does not discard the rest of the task form.
+async fn handle_task_form_calendar_key(app: &mut App, key: KeyCode) {
     match key {
         KeyCode::Tab => app.calendar.picking_hour = !app.calendar.picking_hour,
         KeyCode::PageUp => app.calendar.shift_month(-1),
@@ -518,43 +501,26 @@ async fn handle_calendar_key(app: &mut App, key: KeyCode, which: DateField) {
         KeyCode::Right => app.calendar.shift_day(1),
         KeyCode::Up => app.calendar.shift_day(-7),
         KeyCode::Down => app.calendar.shift_day(7),
-        KeyCode::Char('c') => {
-            match which {
-                DateField::Start => app.task_form.start_date = None,
-                DateField::End => app.task_form.end_date = None,
-            }
-            advance_calendar_step(app, which).await;
+        KeyCode::Char('c') => app.clear_calendar_date(),
+        KeyCode::Enter => app.confirm_calendar_date(),
+        KeyCode::Esc => {
+            app.calendar_target = None;
+            app.input_mode = InputMode::TaskForm;
         }
-        KeyCode::Enter => {
-            let dt = app.calendar.to_naive_datetime();
-            match which {
-                DateField::Start => app.task_form.start_date = Some(dt),
-                DateField::End => app.task_form.end_date = Some(dt),
-            }
-            advance_calendar_step(app, which).await;
-        }
-        KeyCode::Esc => cancel_task_wizard(app),
         _ => {}
     }
 }
 
-async fn advance_calendar_step(app: &mut App, which: DateField) {
-    match which {
-        DateField::Start => app.enter_end_date_step(),
-        DateField::End => submit_task_form(app).await,
-    }
-}
-
-fn to_rfc3339(ndt: Option<NaiveDateTimeAlias>) -> Option<String> {
+fn to_rfc3339(ndt: Option<NaiveDateTime>) -> Option<String> {
     ndt.map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc).to_rfc3339())
 }
 
-// Alias so this file doesn't need a second `use chrono::NaiveDateTime`
-// import colliding with anything in `app`.
-type NaiveDateTimeAlias = chrono::NaiveDateTime;
-
 async fn submit_task_form(app: &mut App) {
     let title = app.task_form.title.value.trim().to_string();
+    if title.is_empty() {
+        app.status_message = Some("Task title cannot be empty".to_string());
+        return;
+    }
     let description = {
         let d = app.task_form.description.value.trim().to_string();
         if d.is_empty() {
@@ -633,6 +599,9 @@ async fn submit_task_form(app: &mut App) {
 }
 
 // ---------------- Delete confirmation modal ----------------
+// Fixed keys (not remappable): y/Enter confirms, n/Esc cancels.
+// `app.pending_delete` was populated by whichever *_normal_key handler
+// triggered this instead of deleting immediately.
 
 async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
     match key {
@@ -669,6 +638,8 @@ async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
 }
 
 // ---------------- Task detail modal ----------------
+// Uses the remappable Back binding (default Esc/Backspace) plus Enter,
+// consistent with how Back is used to leave boards elsewhere.
 
 async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
@@ -679,6 +650,10 @@ async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
 }
 
 // ---------------- Task picker popup ----------------
+// A lightweight "which task do I mean" list, opened on its own key
+// (separate from Edit) so choosing a target and editing it are two
+// distinct, undoable steps. Selecting an entry opens the same TaskForm
+// that Edit would.
 
 async fn handle_task_picker_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
@@ -706,6 +681,14 @@ async fn handle_task_picker_key(app: &mut App, key: KeyCode) {
         return;
     }
     if km.matches(Action::Back, key) {
+        app.input_mode = InputMode::Normal;
+    }
+}
+
+/// Global help popup: `?` or the remappable Back binding both close it.
+async fn handle_help_key(app: &mut App, key: KeyCode) {
+    let km = app.config.keymap.clone();
+    if km.matches(Action::Help, key) || km.matches(Action::Back, key) {
         app.input_mode = InputMode::Normal;
     }
 }

@@ -1,7 +1,8 @@
 // crates/tui/src/ui/modal.rs
-//! Centered modal overlays: delete confirmation (bug #2) and the
-//! full task-detail view (bug #3). Both are drawn on top of whatever
-//! screen is active — see `ui::draw`.
+//! Centered modal overlays: delete confirmation, the full task-detail
+//! view, the single-screen task create/edit form, its calendar
+//! sub-popup, and the task picker list. All are drawn on top of
+//! whatever screen is active — see `ui::draw`.
 
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -11,9 +12,12 @@ use ratatui::{
     Frame,
 };
 
+use chrono::{Datelike, NaiveDateTime};
+use crate::datetime::{format_dt, format_opt_dt};
+use crate::{app::{App, PendingDelete, PriorityChoice, TaskDateField, TaskFormField}, keymap::Action};
 use crate::calendar::month_grid;
-use chrono::Datelike;
-use crate::app::{InputMode,App, PendingDelete};
+use crate::text_input::TextInput;
+use crate::ui::tasks::cursor_line;
 use crate::ui::theme::{priority_label, task_status_label};
 
 /// A rect centered within `area`, sized as a percentage of its width and
@@ -146,6 +150,14 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
                     .unwrap_or_else(|| "none".to_string()),
             ),
         ]),
+        Line::from(vec![
+            Span::styled("Start:       ", muted),
+            Span::raw(format_opt_dt(&task.start_date)),
+        ]),
+        Line::from(vec![
+            Span::styled("End:         ", muted),
+            Span::raw(format_opt_dt(&task.end_date)),
+        ]),
         Line::from(""),
         Line::from(Span::styled("Description:", muted)),
         Line::from(Span::styled(
@@ -157,21 +169,13 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(vec![
             Span::styled("Created:     ", muted),
-            Span::raw(task.created_at.clone()),
+            Span::raw(format_dt(&task.created_at)),
         ]),
         Line::from(vec![
             Span::styled("Updated:     ", muted),
-            Span::raw(task.updated_at.clone()),
+            Span::raw(format_dt(&task.updated_at)),
         ]),
         Line::from(vec![Span::styled("ID:          ", muted), Span::raw(task.id.to_string())]),
-        Line::from(vec![
-            Span::styled("Start:       ", muted),
-            Span::raw(task.start_date.clone().unwrap_or_else(|| "not set".to_string())),
-        ]),
-        Line::from(vec![
-            Span::styled("End:         ", muted),
-            Span::raw(task.end_date.clone().unwrap_or_else(|| "not set".to_string())),
-        ]),
     ];
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -183,16 +187,238 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
     f.render_widget(para, inner);
 }
 
-/// Renders the day-grid + hour picker for the task wizard's start/end
-/// date steps.
+/// Single-screen task form — every field visible and editable at once,
+/// with Tab/Shift+Tab moving focus between them. Used for both create
+/// and edit; `app.editing_task_id` picks the title prefix.
+pub fn render_task_form(f: &mut Frame, app: &App) {
+    let area = centered_rect(f.area(), 70, 60);
+    f.render_widget(Clear, area);
+
+    let title_prefix = if app.editing_task_id.is_some() {
+        "Edit task"
+    } else {
+        "New task"
+    };
+
+    let block = Block::default()
+        .border_type(BorderType::Double)
+        .borders(Borders::ALL)
+        .border_style(
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(Span::styled(
+            format!(" {title_prefix} "),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(2), // title
+            Constraint::Length(2), // description
+            Constraint::Length(2), // priority
+            Constraint::Length(2), // time limit
+            Constraint::Length(1), // start date
+            Constraint::Length(1), // end date
+            Constraint::Min(1),    // spacer
+            Constraint::Length(1), // hint
+        ])
+        .split(inner);
+
+    render_form_label(f, rows[0], app, "Title", app.task_form_field == TaskFormField::Title);
+    render_form_text(
+        f,
+        Rect { x: rows[0].x, y: rows[0].y + 1, width: rows[0].width, height: 1 },
+        app,
+        &app.task_form.title,
+        app.task_form_field == TaskFormField::Title,
+    );
+
+    render_form_label(
+        f,
+        rows[1],
+        app,
+        "Description",
+        app.task_form_field == TaskFormField::Description,
+    );
+    render_form_text(
+        f,
+        Rect { x: rows[1].x, y: rows[1].y + 1, width: rows[1].width, height: 1 },
+        app,
+        &app.task_form.description,
+        app.task_form_field == TaskFormField::Description,
+    );
+
+    render_form_label(f, rows[2], app, "Priority", app.task_form_field == TaskFormField::Priority);
+    render_priority_row(
+        f,
+        Rect { x: rows[2].x, y: rows[2].y + 1, width: rows[2].width, height: 1 },
+        app,
+    );
+
+    render_form_label(
+        f,
+        rows[3],
+        app,
+        "Time limit (hours)",
+        app.task_form_field == TaskFormField::TimeLimit,
+    );
+    render_time_limit_row(
+        f,
+        Rect { x: rows[3].x, y: rows[3].y + 1, width: rows[3].width, height: 1 },
+        app,
+    );
+
+    render_date_row(
+        f,
+        rows[4],
+        app,
+        "Start date",
+        app.task_form.start_date,
+        app.task_form_field == TaskFormField::StartDate,
+    );
+    render_date_row(
+        f,
+        rows[5],
+        app,
+        "End date",
+        app.task_form.end_date,
+        app.task_form_field == TaskFormField::EndDate,
+    );
+
+    let muted = Style::default().fg(app.config.colors.text_muted);
+    let hint = Paragraph::new(Line::from(Span::styled(
+        "Tab/Shift+Tab field   Enter save (opens calendar on a date field)   c clear date   Esc cancel",
+        muted,
+    )));
+    f.render_widget(hint, rows[7]);
+}
+
+fn render_form_label(f: &mut Frame, area: Rect, app: &App, label: &str, focused: bool) {
+    let marker = if focused { "\u{25b8} " } else { "  " };
+    let style = if focused {
+        Style::default()
+            .fg(app.config.colors.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(app.config.colors.text_muted)
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(format!("{marker}{label}"), style))),
+        Rect { x: area.x, y: area.y, width: area.width, height: 1 },
+    );
+}
+
+fn render_form_text(f: &mut Frame, area: Rect, app: &App, input: &TextInput, focused: bool) {
+    let primary = Style::default().fg(app.config.colors.text_primary);
+    let line = if focused {
+        cursor_line(&input.value, input.cursor, primary)
+    } else {
+        let text = if input.value.is_empty() {
+            "(empty)".to_string()
+        } else {
+            input.value.clone()
+        };
+        Line::from(Span::styled(format!("  {text}"), primary))
+    };
+    f.render_widget(Paragraph::new(line), area);
+}
+
+fn render_priority_row(f: &mut Frame, area: Rect, app: &App) {
+    let chips = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(25); 4])
+        .split(area);
+    for (i, choice) in PriorityChoice::all().iter().enumerate() {
+        let accent = app.config.colors.priority(choice.as_str());
+        let selected = *choice == app.task_form.priority;
+        let style = if selected {
+            Style::default()
+                .fg(Color::Black)
+                .bg(accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(accent)
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(format!(" {} ", choice.label()), style)))
+                .alignment(Alignment::Center),
+            chips[i],
+        );
+    }
+}
+
+fn render_time_limit_row(f: &mut Frame, area: Rect, app: &App) {
+    let input = &app.task_form.time_limit_input;
+    let primary = Style::default().fg(app.config.colors.text_primary);
+    let muted = Style::default().fg(app.config.colors.text_muted);
+    let focused = app.task_form_field == TaskFormField::TimeLimit;
+
+    let mut spans = if focused {
+        cursor_line(&input.value, input.cursor, primary).spans
+    } else if input.value.is_empty() {
+        vec![Span::styled("not set", muted)]
+    } else {
+        vec![Span::styled(input.value.clone(), primary)]
+    };
+    if !input.value.is_empty() {
+        spans.push(Span::styled(" hour(s)", muted));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn render_date_row(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    label: &str,
+    value: Option<NaiveDateTime>,
+    focused: bool,
+) {
+    let marker = if focused { "\u{25b8} " } else { "  " };
+    let label_style = if focused {
+        Style::default()
+            .fg(app.config.colors.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(app.config.colors.text_muted)
+    };
+    let value_text = value
+        .map(|d| d.format("%Y-%m-%d %H:00").to_string())
+        .unwrap_or_else(|| "not set".to_string());
+    let value_style = if focused {
+        Style::default()
+            .fg(Color::Black)
+            .bg(app.config.colors.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(app.config.colors.text_primary)
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(format!("{marker}{label}: "), label_style),
+            Span::styled(value_text, value_style),
+        ])),
+        area,
+    );
+}
+
+/// Renders the day-grid + hour picker sub-popup, opened from the task
+/// form's Start/End date field.
 pub fn render_calendar(f: &mut Frame, app: &App) {
     let area = centered_rect(f.area(), 46, 55);
     f.render_widget(Clear, area);
 
-    let label = match app.input_mode {
-        InputMode::TaskStartDate => "Start date",
-        InputMode::TaskEndDate => "End date",
-        _ => "Date",
+    let label = match app.calendar_target {
+        Some(TaskDateField::Start) => "Start date",
+        Some(TaskDateField::End) => "End date",
+        None => "Date",
     };
 
     let block = Block::default()
@@ -200,7 +426,7 @@ pub fn render_calendar(f: &mut Frame, app: &App) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(app.config.colors.text_primary))
         .title(Span::styled(
-            format!(" {label} \u{2014} \u{2190}\u{2192}\u{2191}\u{2193} navigate, Tab hour, PgUp/PgDn month, c skip "),
+            format!(" {label} \u{2014} \u{2190}\u{2192}\u{2191}\u{2193} navigate, Tab hour, PgUp/PgDn month, c clear "),
             Style::default()
                 .fg(app.config.colors.text_primary)
                 .add_modifier(Modifier::BOLD),
@@ -295,7 +521,8 @@ pub fn render_calendar(f: &mut Frame, app: &App) {
 }
 
 /// The "choose a task to edit" popup — a flat scrollable list regardless
-/// of which board it was opened from.
+/// of which board it was opened from. Selecting an entry opens the same
+/// `render_task_form` that pressing Edit directly would.
 pub fn render_task_picker(f: &mut Frame, app: &App) {
     let area = centered_rect(f.area(), 60, 60);
     f.render_widget(Clear, area);
@@ -362,4 +589,117 @@ pub fn render_task_picker(f: &mut Frame, app: &App) {
             break;
         }
     }
+}
+
+/// Global keybinding reference, opened with `?` from any board. Two
+/// columns: left covers navigation/boards, right covers the popups.
+/// Static content — no scrolling — since it's meant to be skimmable at a
+/// glance, not exhaustive documentation.
+pub fn render_help(f: &mut Frame, app: &App) {
+    let area = centered_rect(f.area(), 82, 82);
+    f.render_widget(Clear, area);
+
+    let km = &app.config.keymap;
+
+    let block = Block::default()
+        .border_type(BorderType::Double)
+        .borders(Borders::ALL)
+        .border_style(
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(Span::styled(
+            " Keybindings \u{2014} press ? or Esc to close ",
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(inner);
+
+    let muted = Style::default().fg(app.config.colors.text_muted);
+    let heading = Style::default()
+        .fg(app.config.colors.text_primary)
+        .add_modifier(Modifier::BOLD);
+
+    let row = |label: &str, keys: String| -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {keys:<10}"), Style::default().fg(app.config.colors.text_primary)),
+            Span::styled(label.to_string(), muted),
+        ])
+    };
+    let fixed = |keys: &str, label: &str| -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {keys:<10}"), Style::default().fg(app.config.colors.text_primary)),
+            Span::styled(label.to_string(), muted),
+        ])
+    };
+
+    let mut left = vec![
+        Line::from(Span::styled("GLOBAL", heading)),
+        row("Show/hide this help", km.hint(Action::Help)),
+        row("Quit", km.hint(Action::Quit)),
+        Line::from(""),
+        Line::from(Span::styled("PROJECTS", heading)),
+        row("Move selection", format!("{}/{}", km.hint(Action::MoveUp), km.hint(Action::MoveDown))),
+        row("Open project", km.hint(Action::Confirm)),
+        row("Open all-tasks board", km.hint(Action::AllTasks)),
+        row("New project", km.hint(Action::New)),
+        row("Edit project", km.hint(Action::Edit)),
+        row("Delete project", km.hint(Action::Delete)),
+        row("Cycle sort mode", km.hint(Action::CycleSort)),
+        row("Reverse sort", km.hint(Action::ToggleSortReverse)),
+        row("Reorder (Manual sort)", format!("{}/{}", km.hint(Action::ReorderUp), km.hint(Action::ReorderDown))),
+        row("Refresh", km.hint(Action::Refresh)),
+        Line::from(""),
+        Line::from(Span::styled("TASK BOARDS", heading)),
+        row("Move column", format!("{}/{}", km.hint(Action::MoveLeft), km.hint(Action::MoveRight))),
+        row("Move card", format!("{}/{}", km.hint(Action::MoveUp), km.hint(Action::MoveDown))),
+        row("Advance status", km.hint(Action::Confirm)),
+        row("New task (project board)", km.hint(Action::New)),
+        row("Edit selected task", km.hint(Action::Edit)),
+        row("Pick a task to edit", km.hint(Action::PickTask)),
+        row("View full detail", km.hint(Action::ViewDetail)),
+        row("Delete task", km.hint(Action::Delete)),
+        row("Back / refresh", format!("{}  {}", km.hint(Action::Back), km.hint(Action::Refresh))),
+    ];
+
+    let right = vec![
+        Line::from(Span::styled("TASK FORM POPUP", heading)),
+        fixed("Tab/Shift+Tab", "Move between fields"),
+        fixed("Enter", "Open calendar (on a date) / Save"),
+        fixed("\u{2190}/\u{2192} or h/l", "Change priority"),
+        fixed("1-4", "Quick-pick priority"),
+        fixed("c", "Clear a focused date field"),
+        fixed("Esc", "Discard and close"),
+        Line::from(""),
+        Line::from(Span::styled("CALENDAR POPUP", heading)),
+        fixed("\u{2190}\u{2192}\u{2191}\u{2193}", "Move day / hour"),
+        fixed("Tab", "Toggle day \u{2194} hour picking"),
+        fixed("PgUp/PgDn", "Change month"),
+        fixed("c", "Clear this date"),
+        fixed("Enter", "Confirm, return to form"),
+        fixed("Esc", "Back to form (keeps other fields)"),
+        Line::from(""),
+        Line::from(Span::styled("TASK PICKER POPUP", heading)),
+        fixed("\u{2191}/\u{2193}", "Move selection"),
+        fixed("Enter", "Open in task form"),
+        fixed("Esc", "Cancel"),
+        Line::from(""),
+        Line::from(Span::styled("DELETE CONFIRMATION", heading)),
+        fixed("y / Enter", "Confirm delete"),
+        fixed("n / Esc", "Cancel"),
+        Line::from(""),
+        Line::from(Span::styled("TASK DETAIL POPUP", heading)),
+        fixed("Esc / Backspace / Enter", "Close"),
+    ];
+
+    f.render_widget(Paragraph::new(left.drain(..).collect::<Vec<_>>()).wrap(Wrap { trim: false }), cols[0]);
+    f.render_widget(Paragraph::new(right).wrap(Wrap { trim: false }), cols[1]);
 }

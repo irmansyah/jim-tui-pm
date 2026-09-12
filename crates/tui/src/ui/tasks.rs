@@ -7,10 +7,9 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, InputMode, PriorityChoice, TASK_COLUMNS};
+use crate::app::{App, TASK_COLUMNS};
 use crate::config::{Colors, TaskCardLayout};
 use crate::models_ext::TaskViewExt;
-use crate::text_input::TextInput;
 use crate::ui::theme::{priority_label, task_status_label};
 use client::TaskView;
 
@@ -22,10 +21,9 @@ pub fn render(f: &mut Frame, app: &App) {
         .split(size);
 
     let project_name = app
-        .projects
-        .get(app.selected_project)
-        .map(|p| p.name.as_str())
-        .unwrap_or("Tasks");
+        .current_project_id()
+        .map(|id| app.project_name(id))
+        .unwrap_or_else(|| "Tasks".to_string());
 
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
@@ -41,69 +39,28 @@ pub fn render(f: &mut Frame, app: &App) {
     ]));
     f.render_widget(header, chunks[0]);
 
-    render_body_for_mode(f, chunks[1], app);
+    render_board(f, chunks[1], app);
 
-    let footer_text = wizard_footer_text(app).unwrap_or_else(|| {
-        app.status_message.clone().unwrap_or_else(|| {
-            format!(
-                " {}/{} column   {}/{} card   {} advance   {} new   {} edit   {} pick-edit   {} view   {} delete   {} back   {} quit",
-                app.config.keymap.hint(crate::keymap::Action::MoveLeft),
-                app.config.keymap.hint(crate::keymap::Action::MoveRight),
-                app.config.keymap.hint(crate::keymap::Action::MoveUp),
-                app.config.keymap.hint(crate::keymap::Action::MoveDown),
-                app.config.keymap.hint(crate::keymap::Action::Confirm),
-                app.config.keymap.hint(crate::keymap::Action::New),
-                app.config.keymap.hint(crate::keymap::Action::Edit),
-                app.config.keymap.hint(crate::keymap::Action::PickTask),
-                app.config.keymap.hint(crate::keymap::Action::ViewDetail),
-                app.config.keymap.hint(crate::keymap::Action::Delete),
-                app.config.keymap.hint(crate::keymap::Action::Back),
-                app.config.keymap.hint(crate::keymap::Action::Quit),
-            )
-        })
+    let footer_text = app.status_message.clone().unwrap_or_else(|| {
+        format!(
+            " {}/{} column   {}/{} card   {} advance   {} new   {} edit   {} task list   {} view   {} delete   {} back   {} quit",
+            app.config.keymap.hint(crate::keymap::Action::MoveLeft),
+            app.config.keymap.hint(crate::keymap::Action::MoveRight),
+            app.config.keymap.hint(crate::keymap::Action::MoveUp),
+            app.config.keymap.hint(crate::keymap::Action::MoveDown),
+            app.config.keymap.hint(crate::keymap::Action::Confirm),
+            app.config.keymap.hint(crate::keymap::Action::New),
+            app.config.keymap.hint(crate::keymap::Action::Edit),
+            app.config.keymap.hint(crate::keymap::Action::PickTask),
+            app.config.keymap.hint(crate::keymap::Action::ViewDetail),
+            app.config.keymap.hint(crate::keymap::Action::Delete),
+            app.config.keymap.hint(crate::keymap::Action::Back),
+            app.config.keymap.hint(crate::keymap::Action::Quit),
+        )
     });
     let footer =
         Paragraph::new(footer_text).style(Style::default().fg(app.config.colors.text_muted));
     f.render_widget(footer, chunks[2]);
-}
-
-/// Renders the Kanban board, or one of the task-wizard steps if the
-/// wizard is currently active. (ConfirmDelete/TaskDetail modes fall
-/// through to the board — their modals are drawn on top by `ui::draw`.)
-fn render_body_for_mode(f: &mut Frame, area: Rect, app: &App) {
-    match app.input_mode {
-        InputMode::TaskTitle => render_text_step(f, area, app, "Title", &app.task_form.title, true),
-        InputMode::TaskDescription => {
-            render_text_step(f, area, app, "Description (optional)", &app.task_form.description, false)
-        }
-        InputMode::TaskPriority => render_priority_picker(f, area, app),
-        InputMode::TaskTimeLimit => render_time_limit_step(f, area, app),
-        _ => render_board(f, area, app),
-    }
-}
-
-fn wizard_title_prefix(app: &App) -> &'static str {
-    if app.editing_task_id.is_some() {
-        "Edit task"
-    } else {
-        "New task"
-    }
-}
-
-fn wizard_footer_text(app: &App) -> Option<String> {
-    match app.input_mode {
-        InputMode::TaskTitle | InputMode::TaskDescription => {
-            Some(" \u{2190}/\u{2192} move cursor   Enter next step   Esc cancel".to_string())
-        }
-        InputMode::TaskPriority => Some(
-            " \u{2190}/\u{2192} choose   1-4 quick pick   Enter next step   Esc cancel".to_string(),
-        ),
-        InputMode::TaskTimeLimit => Some(
-            " Type hours (digits), \u{2190}/\u{2192} move cursor, Enter to confirm (blank = no limit)   Esc cancel"
-                .to_string(),
-        ),
-        _ => None,
-    }
 }
 
 fn render_board(f: &mut Frame, area: Rect, app: &App) {
@@ -198,10 +155,6 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
     }
 }
 
-/// 2 border rows, 1 title row (always shown), plus one row per enabled
-/// field group — so a config with everything off renders the leanest
-/// possible card (just the title), and one with everything on renders
-/// the fullest.
 pub fn card_height(layout: &TaskCardLayout) -> u16 {
     let mut h: u16 = 3; // 2 borders + title
     if layout.show_priority || layout.show_id_suffix || layout.show_time_limit {
@@ -326,53 +279,9 @@ pub fn render_task_card(
     }
 }
 
-fn render_priority_picker(f: &mut Frame, area: Rect, app: &App) {
-    let block = Block::default()
-        .border_type(BorderType::Rounded)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.config.colors.text_muted))
-        .title(format!(" {} \u{2014} choose a priority label ", wizard_title_prefix(app)));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    let chips = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(25); 4])
-        .split(inner);
-
-    for (i, choice) in PriorityChoice::all().iter().enumerate() {
-        let accent = app.config.colors.priority(choice.as_str());
-        let selected = *choice == app.task_form.priority;
-        let style = if selected {
-            Style::default()
-                .fg(Color::Black)
-                .bg(accent)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(accent)
-        };
-        let chip_block = Block::default()
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(accent));
-        let chip_inner = chip_block.inner(chips[i]);
-        f.render_widget(chip_block, chips[i]);
-
-        let label = Paragraph::new(Line::from(Span::styled(
-            format!("[{}] {}", i + 1, choice.label()),
-            style,
-        )))
-        .alignment(Alignment::Center);
-        f.render_widget(label, chip_inner);
-    }
-}
-
 /// Builds a `Line` for `value` with the character at `cursor` rendered in
-/// reverse video (a visible block cursor), rather than always appending
-/// a `█` at the end regardless of actual cursor position. If the cursor
-/// sits at the end of the value (the common case while typing), a
-/// trailing reversed space stands in for it.
-fn cursor_line(value: &str, cursor: usize, base_style: Style) -> Line<'static> {
+/// reverse video. Shared with the task form modal for its text fields.
+pub(crate) fn cursor_line(value: &str, cursor: usize, base_style: Style) -> Line<'static> {
     let chars: Vec<char> = value.chars().collect();
 
     if chars.is_empty() {
@@ -398,91 +307,6 @@ fn cursor_line(value: &str, cursor: usize, base_style: Style) -> Line<'static> {
         ));
     }
     Line::from(spans)
-}
-
-/// Centered box used for the title/description text-entry steps.
-fn render_text_step(f: &mut Frame, area: Rect, app: &App, label: &str, value: &TextInput, required: bool) {
-    let box_area = centered_box(area, 70, 5);
-    let block = Block::default()
-        .border_type(BorderType::Rounded)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.config.colors.text_primary))
-        .title(format!(
-            " {} \u{2014} {label}{} ",
-            wizard_title_prefix(app),
-            if required { "" } else { "" }
-        ));
-    let inner = block.inner(box_area);
-    f.render_widget(block, box_area);
-
-    let line = cursor_line(
-        &value.value,
-        value.cursor,
-        Style::default().fg(app.config.colors.text_primary),
-    );
-    let text = Paragraph::new(line);
-    f.render_widget(
-        text,
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: 1,
-        },
-    );
-}
-
-fn render_time_limit_step(f: &mut Frame, area: Rect, app: &App) {
-    let box_area = centered_box(area, 50, 5);
-    let block = Block::default()
-        .border_type(BorderType::Rounded)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.config.colors.text_primary))
-        .title(format!(
-            " {} \u{2014} time limit in hours (optional) ",
-            wizard_title_prefix(app)
-        ));
-    let inner = block.inner(box_area);
-    f.render_widget(block, box_area);
-
-    let input = &app.task_form.time_limit_input;
-    let base_style = Style::default().fg(app.config.colors.text_primary);
-    let mut spans = cursor_line(&input.value, input.cursor, base_style).spans;
-
-    if input.value.is_empty() {
-        spans.push(Span::styled(
-            "  (no limit)",
-            Style::default().fg(app.config.colors.text_muted),
-        ));
-    } else {
-        spans.push(Span::styled(
-            " hour(s)",
-            Style::default().fg(app.config.colors.text_muted),
-        ));
-    }
-
-    let text = Paragraph::new(Line::from(spans));
-    f.render_widget(
-        text,
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: 1,
-        },
-    );
-}
-
-fn centered_box(area: Rect, width_pct: u16, height: u16) -> Rect {
-    let width = (area.width as u32 * width_pct as u32 / 100) as u16;
-    let x = area.x + (area.width.saturating_sub(width)) / 2;
-    let y = area.y + (area.height.saturating_sub(height)) / 2;
-    Rect {
-        x,
-        y,
-        width: width.min(area.width),
-        height: height.min(area.height),
-    }
 }
 
 fn truncate(s: &str, max: usize) -> String {

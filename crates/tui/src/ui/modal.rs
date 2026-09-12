@@ -14,11 +14,12 @@ use ratatui::{
 
 use chrono::{Datelike, NaiveDateTime};
 use crate::datetime::{format_dt, format_opt_dt};
-use crate::{app::{App, PendingDelete, PriorityChoice, TaskDateField, TaskFormField}, keymap::Action};
+use crate::{app::{App, PendingDelete, PriorityChoice, TaskDateField, TaskFormField}};
 use crate::calendar::month_grid;
 use crate::text_input::TextInput;
 use crate::ui::tasks::cursor_line;
 use crate::ui::theme::{priority_label, task_status_label};
+use crate::keymap::Action;
 
 /// A rect centered within `area`, sized as a percentage of its width and
 /// height. Standard ratatui popup-centering pattern.
@@ -645,6 +646,7 @@ pub fn render_help(f: &mut Frame, app: &App) {
         Line::from(Span::styled("GLOBAL", heading)),
         row("Show/hide this help", km.hint(Action::Help)),
         row("Quit", km.hint(Action::Quit)),
+        row("Search tasks", km.hint(Action::Search)),
         Line::from(""),
         Line::from(Span::styled("PROJECTS", heading)),
         row("Move selection", format!("{}/{}", km.hint(Action::MoveUp), km.hint(Action::MoveDown))),
@@ -695,6 +697,11 @@ pub fn render_help(f: &mut Frame, app: &App) {
         Line::from(Span::styled("DELETE CONFIRMATION", heading)),
         fixed("y / Enter", "Confirm delete"),
         fixed("n / Esc", "Cancel"),
+        Line::from(""),
+        Line::from(Span::styled("SEARCH BOX", heading)),
+        fixed("Type", "Filter as you type (fuzzy)"),
+        fixed("Enter", "Apply and keep filter active"),
+        fixed("Esc", "Clear filter and close"),
         Line::from(""),
         Line::from(Span::styled("TASK DETAIL POPUP", heading)),
         fixed("Esc / Backspace / Enter", "Close"),

@@ -36,6 +36,7 @@ pub enum InputMode {
     ConfirmDelete,
     TaskDetail,
     TaskPicker,
+    TaskSearch,
     Help,
 }
 
@@ -260,6 +261,8 @@ pub struct App {
     /// the currently highlighted row.
     pub task_picker: Vec<TaskView>,
     pub task_picker_selected: usize,
+    pub search_query: TextInput,
+
 
     /// Set right before entering `InputMode::ConfirmDelete`; consumed
     /// (via `.take()`) when the user confirms or cancels.
@@ -302,6 +305,7 @@ impl App {
             calendar_target: None,
             task_picker: Vec::new(),
             task_picker_selected: 0,
+            search_query: TextInput::default(),
             pending_delete: None,
             viewing_task: None,
             status_message: None,
@@ -577,12 +581,58 @@ impl App {
         self.input_mode = InputMode::TaskPicker;
     }
 
+    // ---------------- Task search ----------------
+
+    /// Whether `task` matches the current search query. Empty query
+    /// matches everything. Matches against title + description using a
+    /// lightweight fuzzy subsequence match (see `crate::fuzzy`).
+    pub fn task_matches_search(&self, task: &TaskView) -> bool {
+        let query = self.search_query.value.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let haystack = format!(
+            "{} {}",
+            task.title,
+            task.description.as_deref().unwrap_or_default()
+        );
+        crate::fuzzy::fuzzy_match(&haystack, query).is_some()
+    }
+
+    /// Opens (or re-opens) the inline search box, placing the cursor at
+    /// the end of whatever query is already there so repeated searches
+    /// continue naturally rather than starting over each time.
+    pub fn begin_search(&mut self) {
+        self.search_query.move_end();
+        self.input_mode = InputMode::TaskSearch;
+    }
+
+    /// Confirms the current query: closes the search box but leaves the
+    /// filter active on both boards.
+    pub fn confirm_search(&mut self) {
+        self.input_mode = InputMode::Normal;
+        self.clamp_task_selection();
+        self.clamp_all_task_selection();
+    }
+
+    /// Clears the query entirely and closes the search box, restoring
+    /// both boards to their unfiltered state.
+    pub fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.input_mode = InputMode::Normal;
+        self.clamp_task_selection();
+        self.clamp_all_task_selection();
+    }
+
     // ---------------- Per-project Kanban board ----------------
 
     /// Tasks belonging to a given Kanban column, in list order.
     pub fn tasks_in_column(&self, column: usize) -> Vec<&TaskView> {
         let status = TASK_COLUMNS[column];
-        self.tasks.iter().filter(|t| t.status == status).collect()
+        self.tasks
+            .iter()
+            .filter(|t| t.status == status && self.task_matches_search(t))
+            .collect()
     }
 
     pub fn selected_task(&self) -> Option<&TaskView> {
@@ -605,18 +655,17 @@ impl App {
     /// After a task moves to a new status, follow it to its new column so
     /// the cursor doesn't jump somewhere unrelated.
     pub fn focus_task(&mut self, id: Uuid) {
-        for (col, status) in TASK_COLUMNS.iter().enumerate() {
-            if let Some(row) = self
-                .tasks
-                .iter()
-                .filter(|t| t.status == *status)
-                .position(|t| t.id == id)
-            {
+        for col in 0..TASK_COLUMNS.len() {
+            if let Some(row) = self.tasks_in_column(col).iter().position(|t| t.id == id) {
                 self.selected_column = col;
                 self.selected_row = row;
                 return;
             }
         }
+        // The task exists but doesn't match the active search filter (or
+        // wasn't found) — keep the selection in bounds rather than
+        // leaving it pointing at a stale index.
+        self.clamp_task_selection();
     }
 
     pub fn move_column_left(&mut self) {
@@ -659,7 +708,7 @@ impl App {
         let status = TASK_COLUMNS[column];
         self.all_tasks
             .iter()
-            .filter(|t| t.status == status)
+            .filter(|t| t.status == status && self.task_matches_search(t))
             .collect()
     }
 
@@ -679,18 +728,14 @@ impl App {
     }
 
     pub fn focus_all_task(&mut self, id: Uuid) {
-        for (col, status) in TASK_COLUMNS.iter().enumerate() {
-            if let Some(row) = self
-                .all_tasks
-                .iter()
-                .filter(|t| t.status == *status)
-                .position(|t| t.id == id)
-            {
+        for col in 0..TASK_COLUMNS.len() {
+            if let Some(row) = self.all_tasks_in_column(col).iter().position(|t| t.id == id) {
                 self.all_selected_column = col;
                 self.all_selected_row = row;
                 return;
             }
         }
+        self.clamp_all_task_selection();
     }
 
     pub fn move_all_column_left(&mut self) {

@@ -3,6 +3,7 @@ mod app;
 mod calendar;
 mod config;
 mod datetime;
+mod fuzzy;
 mod keymap;
 mod models_ext;
 mod text_input;
@@ -88,6 +89,7 @@ async fn handle_key(app: &mut App, key: KeyCode) {
         InputMode::ConfirmDelete => handle_confirm_delete_key(app, key).await,
         InputMode::TaskDetail => handle_task_detail_key(app, key).await,
         InputMode::TaskPicker => handle_task_picker_key(app, key).await,
+        InputMode::TaskSearch => handle_task_search_key(app, key).await,
         InputMode::Help => handle_help_key(app, key).await,
     }
 }
@@ -199,6 +201,10 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
 
     if km.matches(Action::Quit, key) {
         app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::Search, key) {
+        app.begin_search();
         return;
     }
     if km.matches(Action::Back, key) {
@@ -682,6 +688,37 @@ async fn handle_task_picker_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::Back, key) {
         app.input_mode = InputMode::Normal;
+    }
+}
+
+// ---------------- Task search box ----------------
+// Typing filters both boards live; Enter confirms and keeps the filter
+// active on returning to Normal; Esc clears the query entirely.
+
+async fn handle_task_search_key(app: &mut App, key: KeyCode) {
+    match key {
+        KeyCode::Enter => app.confirm_search(),
+        KeyCode::Esc => app.clear_search(),
+        KeyCode::Backspace => {
+            app.search_query.backspace();
+            app.clamp_task_selection();
+            app.clamp_all_task_selection();
+        }
+        KeyCode::Delete => {
+            app.search_query.delete_forward();
+            app.clamp_task_selection();
+            app.clamp_all_task_selection();
+        }
+        KeyCode::Left => app.search_query.move_left(),
+        KeyCode::Right => app.search_query.move_right(),
+        KeyCode::Home => app.search_query.move_home(),
+        KeyCode::End => app.search_query.move_end(),
+        KeyCode::Char(c) => {
+            app.search_query.insert(c);
+            app.clamp_task_selection();
+            app.clamp_all_task_selection();
+        }
+        _ => {}
     }
 }
 

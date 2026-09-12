@@ -60,6 +60,7 @@
     "reorder_up": ["K"],
     "reorder_down": ["J"],
     "pick_task": ["p"],
+    "search": ["/"],
     "help": ["?"]
   }
 }

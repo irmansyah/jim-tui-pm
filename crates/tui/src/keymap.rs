@@ -35,6 +35,7 @@ pub enum Action {
     ReorderUp,
     ReorderDown,
     PickTask,
+    Search,
     Help,
 }
 
@@ -103,6 +104,7 @@ impl Default for Keymap {
         bindings.insert(Action::ReorderUp, vec![KeyCode::Char('K')]);
         bindings.insert(Action::ReorderDown, vec![KeyCode::Char('J')]);
         bindings.insert(Action::PickTask, vec![KeyCode::Char('p')]);
+        bindings.insert(Action::Search, vec![KeyCode::Char('/')]);
         bindings.insert(Action::Help, vec![KeyCode::Char('?')]);
         Self { bindings }
     }
@@ -164,6 +166,7 @@ pub struct RawKeymap {
     reorder_up: Option<Vec<String>>,
     reorder_down: Option<Vec<String>>,
     pick_task: Option<Vec<String>>,
+    search: Option<Vec<String>>,
 }
 
 impl Keymap {
@@ -200,6 +203,7 @@ impl Keymap {
         apply(Action::ReorderUp, raw.reorder_up);
         apply(Action::ReorderDown, raw.reorder_down);
         apply(Action::PickTask, raw.pick_task);
+        apply(Action::Search, raw.search);
 
         km
     }

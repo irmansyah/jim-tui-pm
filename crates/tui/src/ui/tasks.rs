@@ -7,7 +7,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, TASK_COLUMNS};
+use crate::app::{App, InputMode, TASK_COLUMNS};
 use crate::config::{Colors, TaskCardLayout};
 use crate::keymap::Action;
 use crate::models_ext::TaskViewExt;
@@ -48,19 +48,52 @@ pub fn render(f: &mut Frame, app: &App) {
             Style::default().fg(app.config.colors.text_muted),
         ));
     }
+    if !app.search_query.value.is_empty() {
+        let match_count: usize = (0..TASK_COLUMNS.len())
+            .map(|i| app.tasks_in_column(i).len())
+            .sum();
+        header_spans.push(Span::styled(
+            format!("  \u{1F50D} \"{}\" ({match_count})", app.search_query.value),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 
     render_board(f, chunks[1], app);
 
-    let footer_text = app.status_message.clone().unwrap_or_else(|| {
-        format!(
-            " {} help \u{2014} full keybinding list",
-            app.config.keymap.hint(Action::Help)
-        )
-    });
-    let footer =
-        Paragraph::new(footer_text).style(Style::default().fg(app.config.colors.text_muted));
+    let footer: Paragraph = if app.input_mode == InputMode::TaskSearch {
+        let mut spans = vec![Span::styled(
+            " Search: ".to_string(),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )];
+        spans.extend(
+            cursor_line(
+                &app.search_query.value,
+                app.search_query.cursor,
+                Style::default().fg(app.config.colors.text_primary),
+            )
+            .spans,
+        );
+        spans.push(Span::styled(
+            "   Enter apply, Esc clear".to_string(),
+            Style::default().fg(app.config.colors.text_muted),
+        ));
+        Paragraph::new(Line::from(spans))
+    } else {
+        let footer_text = app.status_message.clone().unwrap_or_else(|| {
+            format!(
+                " {} search   {} help \u{2014} full keybinding list",
+                app.config.keymap.hint(Action::Search),
+                app.config.keymap.hint(Action::Help)
+            )
+        });
+        Paragraph::new(footer_text).style(Style::default().fg(app.config.colors.text_muted))
+    };
     f.render_widget(footer, chunks[2]);
 }
 
@@ -203,9 +236,6 @@ fn render_board(f: &mut Frame, area: Rect, app: &App) {
                 render_column(f, *rect, app, *col_idx, TASK_COLUMNS[*col_idx]);
             }
             ColumnSlot::Peek(indices) => {
-                // A peek slot rendered first (i == 0) sits to the left of
-                // the expanded columns, so its arrow points left, back
-                // toward it; rendered last, it sits to the right.
                 let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
                 render_peek_column(f, *rect, app, indices, arrow, |idx| {
                     app.tasks_in_column(idx).len()
@@ -420,10 +450,8 @@ pub fn render_task_card(
 
 /// Builds a `Line` for `value` with the character at `cursor` rendered in
 /// reverse video (a visible block cursor), rather than always appending
-/// a `█` at the end regardless of actual cursor position. If the cursor
-/// sits at the end of the value (the common case while typing), a
-/// trailing reversed space stands in for it. Shared with the task form
-/// modal for its text fields.
+/// a `█` at the end regardless of actual cursor position. Shared with
+/// the task form modal and the search box for their text fields.
 pub(crate) fn cursor_line(value: &str, cursor: usize, base_style: Style) -> Line<'static> {
     let chars: Vec<char> = value.chars().collect();
 

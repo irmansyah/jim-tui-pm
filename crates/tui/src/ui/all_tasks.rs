@@ -8,11 +8,11 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, TASK_COLUMNS};
+use crate::app::{App, InputMode, TASK_COLUMNS};
 use crate::keymap::Action;
 use crate::ui::tasks::{
-    card_height, compute_column_slots, layout_column_slots, render_peek_column, render_task_card,
-    ColumnSlot,
+    card_height, compute_column_slots, cursor_line, layout_column_slots, render_peek_column,
+    render_task_card, ColumnSlot,
 };
 use crate::ui::theme::task_status_label;
 
@@ -45,19 +45,52 @@ pub fn render(f: &mut Frame, app: &App) {
             Style::default().fg(app.config.colors.text_muted),
         ));
     }
+    if !app.search_query.value.is_empty() {
+        let match_count: usize = (0..TASK_COLUMNS.len())
+            .map(|i| app.all_tasks_in_column(i).len())
+            .sum();
+        header_spans.push(Span::styled(
+            format!("  \u{1F50D} \"{}\" ({match_count})", app.search_query.value),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 
     render_board(f, chunks[1], app);
 
-    let footer_text = app.status_message.clone().unwrap_or_else(|| {
-        format!(
-            " {} help \u{2014} full keybinding list",
-            app.config.keymap.hint(Action::Help)
-        )
-    });
-    let footer =
-        Paragraph::new(footer_text).style(Style::default().fg(app.config.colors.text_muted));
+    let footer: Paragraph = if app.input_mode == InputMode::TaskSearch {
+        let mut spans = vec![Span::styled(
+            " Search: ".to_string(),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        )];
+        spans.extend(
+            cursor_line(
+                &app.search_query.value,
+                app.search_query.cursor,
+                Style::default().fg(app.config.colors.text_primary),
+            )
+            .spans,
+        );
+        spans.push(Span::styled(
+            "   Enter apply, Esc clear".to_string(),
+            Style::default().fg(app.config.colors.text_muted),
+        ));
+        Paragraph::new(Line::from(spans))
+    } else {
+        let footer_text = app.status_message.clone().unwrap_or_else(|| {
+            format!(
+                " {} search   {} help \u{2014} full keybinding list",
+                app.config.keymap.hint(Action::Search),
+                app.config.keymap.hint(Action::Help)
+            )
+        });
+        Paragraph::new(footer_text).style(Style::default().fg(app.config.colors.text_muted))
+    };
     f.render_widget(footer, chunks[2]);
 }
 

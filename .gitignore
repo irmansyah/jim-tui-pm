@@ -98,3 +98,4 @@ src-tauri/gen/
 .DS_Store
 .env
 
+**generated_jim-tui-pm*

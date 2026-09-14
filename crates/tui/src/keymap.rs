@@ -23,6 +23,7 @@ pub enum Action {
     MoveLeft,
     MoveRight,
     Confirm,
+    Regress,
     New,
     Edit,
     Delete,
@@ -77,6 +78,7 @@ fn key_hint(key: &KeyCode) -> String {
         KeyCode::Esc => "Esc".to_string(),
         KeyCode::Backspace => "Backspace".to_string(),
         KeyCode::Tab => "Tab".to_string(),
+        KeyCode::BackTab => "Shift+Tab".to_string(),
         KeyCode::Char(' ') => "Space".to_string(),
         KeyCode::Char(c) => c.to_string(),
         _ => "?".to_string(),
@@ -91,7 +93,8 @@ impl Default for Keymap {
         bindings.insert(Action::MoveDown, vec![KeyCode::Down, KeyCode::Char('j')]);
         bindings.insert(Action::MoveLeft, vec![KeyCode::Left, KeyCode::Char('h')]);
         bindings.insert(Action::MoveRight, vec![KeyCode::Right, KeyCode::Char('l')]);
-        bindings.insert(Action::Confirm, vec![KeyCode::Enter, KeyCode::Char(' ')]);
+        bindings.insert(Action::Confirm, vec![KeyCode::Enter, KeyCode::Tab, KeyCode::Char(' ')]);
+        bindings.insert(Action::Regress, vec![KeyCode::BackTab]);
         bindings.insert(Action::New, vec![KeyCode::Char('n')]);
         bindings.insert(Action::Edit, vec![KeyCode::Char('e')]);
         bindings.insert(Action::Delete, vec![KeyCode::Char('d')]);
@@ -126,6 +129,7 @@ fn parse_key(s: &str) -> Option<KeyCode> {
         "space" => return Some(KeyCode::Char(' ')),
         "backspace" => return Some(KeyCode::Backspace),
         "tab" => return Some(KeyCode::Tab),
+        "shift+tab" | "backtab" | "shift-tab" => return Some(KeyCode::BackTab),
         _ => {}
     }
     let mut chars = s.chars();
@@ -154,6 +158,7 @@ pub struct RawKeymap {
     move_left: Option<Vec<String>>,
     move_right: Option<Vec<String>>,
     confirm: Option<Vec<String>>,
+    regress: Option<Vec<String>>,
     new: Option<Vec<String>>,
     edit: Option<Vec<String>>,
     delete: Option<Vec<String>>,
@@ -167,6 +172,7 @@ pub struct RawKeymap {
     reorder_down: Option<Vec<String>>,
     pick_task: Option<Vec<String>>,
     search: Option<Vec<String>>,
+    help: Option<Vec<String>>,
 }
 
 impl Keymap {
@@ -191,6 +197,7 @@ impl Keymap {
         apply(Action::MoveLeft, raw.move_left);
         apply(Action::MoveRight, raw.move_right);
         apply(Action::Confirm, raw.confirm);
+        apply(Action::Regress, raw.regress);
         apply(Action::New, raw.new);
         apply(Action::Edit, raw.edit);
         apply(Action::Delete, raw.delete);
@@ -204,6 +211,7 @@ impl Keymap {
         apply(Action::ReorderDown, raw.reorder_down);
         apply(Action::PickTask, raw.pick_task);
         apply(Action::Search, raw.search);
+        apply(Action::Help, raw.help);
 
         km
     }

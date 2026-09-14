@@ -379,6 +379,15 @@ impl App {
         }
     }
 
+    pub fn prev_status(current: &str) -> &'static str {
+        match current {
+            "in_progress" => "todo",
+            "in_review" => "in_progress",
+            "done" => "in_review",
+            _ => "todo",
+        }
+    }
+
     // ---------------- Project sorting ----------------
 
     /// Projects in the order they should be rendered/selected, given

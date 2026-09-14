@@ -12,7 +12,7 @@ use ratatui::{
     Frame,
 };
 
-use chrono::{Datelike, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Utc};
 use crate::datetime::{format_dt, format_opt_dt};
 use crate::{app::{App, PendingDelete, PriorityChoice, TaskDateField, TaskFormField}};
 use crate::calendar::month_grid;
@@ -221,8 +221,8 @@ pub fn render_task_form(f: &mut Frame, app: &App) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2), // title
-            Constraint::Length(2), // description
+            Constraint::Length(3), // title (label + up to 2 lines of text)
+            Constraint::Length(5), // description (label + up to 4 lines of text)
             Constraint::Length(2), // priority
             Constraint::Length(2), // time limit
             Constraint::Length(1), // start date
@@ -235,7 +235,7 @@ pub fn render_task_form(f: &mut Frame, app: &App) {
     render_form_label(f, rows[0], app, "Title", app.task_form_field == TaskFormField::Title);
     render_form_text(
         f,
-        Rect { x: rows[0].x, y: rows[0].y + 1, width: rows[0].width, height: 1 },
+        Rect { x: rows[0].x, y: rows[0].y + 1, width: rows[0].width, height: rows[0].height - 1 },
         app,
         &app.task_form.title,
         app.task_form_field == TaskFormField::Title,
@@ -250,7 +250,7 @@ pub fn render_task_form(f: &mut Frame, app: &App) {
     );
     render_form_text(
         f,
-        Rect { x: rows[1].x, y: rows[1].y + 1, width: rows[1].width, height: 1 },
+        Rect { x: rows[1].x, y: rows[1].y + 1, width: rows[1].width, height: rows[1].height - 1 },
         app,
         &app.task_form.description,
         app.task_form_field == TaskFormField::Description,
@@ -328,7 +328,8 @@ fn render_form_text(f: &mut Frame, area: Rect, app: &App, input: &TextInput, foc
         };
         Line::from(Span::styled(format!("  {text}"), primary))
     };
-    f.render_widget(Paragraph::new(line), area);
+    let para = Paragraph::new(line).wrap(Wrap { trim: false });
+    f.render_widget(para, area);
 }
 
 fn render_priority_row(f: &mut Frame, area: Rect, app: &App) {
@@ -473,6 +474,7 @@ pub fn render_calendar(f: &mut Frame, app: &App) {
 
     let cells = month_grid(year, month);
     let weeks = cells.chunks(7);
+    let today = Utc::now().date_naive();
     let mut y = sections[2].y;
     for week in weeks {
         if y >= sections[2].y + sections[2].height {
@@ -483,11 +485,18 @@ pub fn render_calendar(f: &mut Frame, app: &App) {
             match day {
                 Some(d) => {
                     let is_selected = *d == cal.cursor_date.day() && !cal.picking_hour;
+                    let is_past = NaiveDate::from_ymd_opt(year, month, *d)
+                        .map(|date| date < today)
+                        .unwrap_or(false);
                     let style = if is_selected {
                         Style::default()
                             .fg(Color::Black)
                             .bg(app.config.colors.text_primary)
                             .add_modifier(Modifier::BOLD)
+                    } else if is_past {
+                        Style::default()
+                            .fg(app.config.colors.text_muted)
+                            .add_modifier(Modifier::DIM)
                     } else {
                         Style::default().fg(app.config.colors.text_primary)
                     };

@@ -1,3 +1,4 @@
+// crates/tui/src/calendar.rs
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
 
 /// State for the date+hour picker used in the task wizard's start/end
@@ -12,16 +13,15 @@ pub struct CalendarState {
 
 impl CalendarState {
     pub fn new(base: NaiveDateTime) -> Self {
-        Self {
+        let mut state = Self {
             cursor_date: base.date(),
             cursor_hour: base.time().hour(),
             picking_hour: false,
-        }
+        };
+        state.clamp_to_today();
+        state
     }
 
-    /// Starts the picker on an existing value if there is one, otherwise
-    /// on `fallback` (typically "now", or the start date when picking
-    /// the end date).
     pub fn from_option(existing: Option<NaiveDateTime>, fallback: NaiveDateTime) -> Self {
         Self::new(existing.unwrap_or(fallback))
     }
@@ -30,6 +30,7 @@ impl CalendarState {
         if let Some(d) = self.cursor_date.checked_add_signed(Duration::days(days)) {
             self.cursor_date = d;
         }
+        self.clamp_to_today();
     }
 
     pub fn shift_month(&mut self, months: i32) {
@@ -43,7 +44,6 @@ impl CalendarState {
             m -= 12;
             y += 1;
         }
-        // Clamp the day so we never land on e.g. Feb 30.
         let day = self.cursor_date.day();
         let clamped = (1..=day)
             .rev()
@@ -51,6 +51,7 @@ impl CalendarState {
         if let Some(d) = clamped {
             self.cursor_date = d;
         }
+        self.clamp_to_today();
     }
 
     pub fn shift_hour(&mut self, hours: i32) {
@@ -64,7 +65,18 @@ impl CalendarState {
             NaiveTime::from_hms_opt(self.cursor_hour, 0, 0).unwrap(),
         )
     }
+
+    /// Tasks can't be assigned to the past — if a day/month shift lands
+    /// before today, snap back to today rather than letting the cursor
+    /// go further, so pressing left repeatedly just gets stuck there.
+    fn clamp_to_today(&mut self) {
+        let today = Utc::now().date_naive();
+        if self.cursor_date < today {
+            self.cursor_date = today;
+        }
+    }
 }
+
 
 impl Default for CalendarState {
     fn default() -> Self {

@@ -238,6 +238,17 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
         }
         return;
     }
+    if km.matches(Action::Regress, key) {
+        if let Some(task) = app.selected_task().cloned() {
+            let prev_status = App::prev_status(&task.status).to_string();
+            if let Err(e) = app.client.update_task_status(task.id, prev_status).await {
+                app.status_message = Some(format!("Update failed: {e}"));
+            }
+            app.refresh_tasks().await;
+            app.focus_task(task.id);
+        }
+        return;
+    }
     if km.matches(Action::New, key) {
         app.begin_new_task();
         return;
@@ -309,6 +320,17 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
         if let Some(task) = app.selected_all_task().cloned() {
             let next_status = App::next_status(&task.status).to_string();
             if let Err(e) = app.client.update_task_status(task.id, next_status).await {
+                app.status_message = Some(format!("Update failed: {e}"));
+            }
+            app.refresh_all_tasks().await;
+            app.focus_all_task(task.id);
+        }
+        return;
+    }
+    if km.matches(Action::Regress, key) {
+        if let Some(task) = app.selected_all_task().cloned() {
+            let prev_status = App::prev_status(&task.status).to_string();
+            if let Err(e) = app.client.update_task_status(task.id, prev_status).await {
                 app.status_message = Some(format!("Update failed: {e}"));
             }
             app.refresh_all_tasks().await;

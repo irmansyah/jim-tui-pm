@@ -262,6 +262,7 @@ pub struct App {
     pub task_picker: Vec<TaskView>,
     pub task_picker_selected: usize,
     pub search_query: TextInput,
+    pub search_include_done: bool,
 
 
     /// Set right before entering `InputMode::ConfirmDelete`; consumed
@@ -306,6 +307,7 @@ impl App {
             task_picker: Vec::new(),
             task_picker_selected: 0,
             search_query: TextInput::default(),
+            search_include_done: false,
             pending_delete: None,
             viewing_task: None,
             status_message: None,
@@ -598,6 +600,24 @@ impl App {
         );
         crate::fuzzy::fuzzy_match(&haystack, query).is_some()
     }
+    
+    /// Whether `task` should show on either board right now. If there's
+    /// no active search query, everything shows (including "done").
+    /// While searching, "done" tasks are excluded unless
+    /// `search_include_done` is on.
+    pub fn task_visible(&self, task: &TaskView) -> bool {
+        let searching = !self.search_query.value.trim().is_empty();
+        if searching && !self.search_include_done && task.status == "done" {
+            return false;
+        }
+        self.task_matches_search(task)
+    }
+
+    pub fn toggle_search_include_done(&mut self) {
+        self.search_include_done = !self.search_include_done;
+        self.clamp_task_selection();
+        self.clamp_all_task_selection();
+    }
 
     /// Opens (or re-opens) the inline search box, placing the cursor at
     /// the end of whatever query is already there so repeated searches
@@ -631,7 +651,7 @@ impl App {
         let status = TASK_COLUMNS[column];
         self.tasks
             .iter()
-            .filter(|t| t.status == status && self.task_matches_search(t))
+            .filter(|t| t.status == status && self.task_visible(t))
             .collect()
     }
 
@@ -708,9 +728,10 @@ impl App {
         let status = TASK_COLUMNS[column];
         self.all_tasks
             .iter()
-            .filter(|t| t.status == status && self.task_matches_search(t))
+            .filter(|t| t.status == status && self.task_visible(t))
             .collect()
     }
+
 
     pub fn selected_all_task(&self) -> Option<&TaskView> {
         self.all_tasks_in_column(self.all_selected_column)

@@ -702,6 +702,7 @@ pub fn render_help(f: &mut Frame, app: &App) {
         fixed("Type", "Filter as you type (fuzzy)"),
         fixed("Enter", "Apply and keep filter active"),
         fixed("Esc", "Clear filter and close"),
+        fixed("Tab", "Toggle include/exclude \"done\""),
         Line::from(""),
         Line::from(Span::styled("TASK DETAIL POPUP", heading)),
         fixed("Esc / Backspace / Enter", "Close"),

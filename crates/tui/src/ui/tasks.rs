@@ -52,8 +52,16 @@ pub fn render(f: &mut Frame, app: &App) {
         let match_count: usize = (0..TASK_COLUMNS.len())
             .map(|i| app.tasks_in_column(i).len())
             .sum();
+        let done_note = if app.search_include_done {
+            "incl. done"
+        } else {
+            "excl. done"
+        };
         header_spans.push(Span::styled(
-            format!("  \u{1F50D} \"{}\" ({match_count})", app.search_query.value),
+            format!(
+                "  \u{1F50D} \"{}\" ({match_count}, {done_note})",
+                app.search_query.value
+            ),
             Style::default()
                 .fg(app.config.colors.text_primary)
                 .add_modifier(Modifier::BOLD),
@@ -79,8 +87,13 @@ pub fn render(f: &mut Frame, app: &App) {
             )
             .spans,
         );
+        let done_hint = if app.search_include_done {
+            "Tab: exclude done"
+        } else {
+            "Tab: include done"
+        };
         spans.push(Span::styled(
-            "   Enter apply, Esc clear".to_string(),
+            format!("   {done_hint}   Enter apply, Esc clear"),
             Style::default().fg(app.config.colors.text_muted),
         ));
         Paragraph::new(Line::from(spans))

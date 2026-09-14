@@ -699,6 +699,7 @@ async fn handle_task_search_key(app: &mut App, key: KeyCode) {
     match key {
         KeyCode::Enter => app.confirm_search(),
         KeyCode::Esc => app.clear_search(),
+        KeyCode::Tab => app.toggle_search_include_done(),
         KeyCode::Backspace => {
             app.search_query.backspace();
             app.clamp_task_selection();

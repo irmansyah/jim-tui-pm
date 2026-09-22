@@ -23,7 +23,10 @@
       "medium": "#60A5FA",
       "high": "#F0B43C",
       "urgent": "#FF3B6B"
-    }
+    },
+    "time_left_ok": "#58C78A",
+    "time_left_warn": "#F0B43C",
+    "time_left_danger": "#FF3B6B"
   },
   "project_card": {
     "show_status_badge": true,
@@ -36,6 +39,8 @@
     "show_description": true,
     "show_id_suffix": false,
     "show_time_limit": true,
+    "show_time_left": true,
+    "show_time_left_bar": true,
     "description_max_chars": 60
   },
   "board": {

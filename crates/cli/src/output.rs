@@ -1,3 +1,4 @@
+// crates/cli/src/output.rs
 //! Plain-text table + `--json` rendering for CLI output. No extra
 //! dependency needed — just fixed-width formatting.
 
@@ -53,16 +54,17 @@ pub fn print_tasks(tasks: &[TaskView], json: bool) {
         return;
     }
     println!(
-        "{:<36}  {:<28}  {:<12}  {:<8}  {}",
-        "ID", "TITLE", "STATUS", "PRIORITY", "CREATED"
+        "{:<36}  {:<28}  {:<12}  {:<8}  {:<25}  {}",
+        "ID", "TITLE", "STATUS", "PRIORITY", "DUE", "CREATED"
     );
     for t in tasks {
         println!(
-            "{:<36}  {:<28}  {:<12}  {:<8}  {}",
+            "{:<36}  {:<28}  {:<12}  {:<8}  {:<25}  {}",
             t.id,
             truncate(&t.title, 28),
             t.status,
             t.priority,
+            t.end_date.as_deref().unwrap_or("-"),
             t.created_at
         );
     }
@@ -82,6 +84,7 @@ pub fn print_task(t: &TaskView, json: bool) {
     );
     println!("Status:      {}", t.status);
     println!("Priority:    {}", t.priority);
+    println!("Due:         {}", t.end_date.as_deref().unwrap_or("(none)"));
     println!("Created:     {}", t.created_at);
     println!("Updated:     {}", t.updated_at);
 }

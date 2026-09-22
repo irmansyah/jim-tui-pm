@@ -47,6 +47,11 @@ pub struct Colors {
     project_status: HashMap<String, Color>,
     task_status: HashMap<String, Color>,
     priority: HashMap<String, Color>,
+    /// Colors for the "time left" tag/bar on task cards: plenty of
+    /// runway, getting tight (4-12h), and critical (<4h or overdue).
+    pub time_left_ok: Color,
+    pub time_left_warn: Color,
+    pub time_left_danger: Color,
 }
 
 impl Colors {
@@ -88,6 +93,13 @@ pub struct TaskCardLayout {
     pub show_description: bool,
     pub show_id_suffix: bool,
     pub show_time_limit: bool,
+    /// Shows the "Nd left" tag (or short inline bar) on the meta line
+    /// derived from the task's `end_date`.
+    pub show_time_left: bool,
+    /// Shows a full-width "hours left" progress bar on its own row at
+    /// the bottom of the card, once under 24h remain. Off by default —
+    /// most people are fine with the compact meta-line tag/bar.
+    pub show_time_left_bar: bool,
     pub description_max_chars: usize,
 }
 
@@ -139,6 +151,9 @@ impl Default for Colors {
                 ("high", (240, 180, 60)),
                 ("urgent", (240, 90, 90)),
             ]),
+            time_left_ok: Color::Rgb(88, 199, 138),
+            time_left_warn: Color::Rgb(240, 180, 60),
+            time_left_danger: Color::Rgb(240, 90, 90),
         }
     }
 }
@@ -161,6 +176,8 @@ impl Default for TaskCardLayout {
             show_description: false,
             show_id_suffix: false,
             show_time_limit: true,
+            show_time_left: true,
+            show_time_left_bar: false,
             description_max_chars: 60,
         }
     }
@@ -196,6 +213,9 @@ struct RawTheme {
     project_status: HashMap<String, String>,
     task_status: HashMap<String, String>,
     priority: HashMap<String, String>,
+    time_left_ok: Option<String>,
+    time_left_warn: Option<String>,
+    time_left_danger: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -214,6 +234,8 @@ struct RawTaskCard {
     show_description: Option<bool>,
     show_id_suffix: Option<bool>,
     show_time_limit: Option<bool>,
+    show_time_left: Option<bool>,
+    show_time_left_bar: Option<bool>,
     description_max_chars: Option<usize>,
 }
 
@@ -265,6 +287,15 @@ impl Config {
                 cfg.colors.priority.insert(k, c);
             }
         }
+        if let Some(c) = raw.theme.time_left_ok.as_deref().and_then(parse_color) {
+            cfg.colors.time_left_ok = c;
+        }
+        if let Some(c) = raw.theme.time_left_warn.as_deref().and_then(parse_color) {
+            cfg.colors.time_left_warn = c;
+        }
+        if let Some(c) = raw.theme.time_left_danger.as_deref().and_then(parse_color) {
+            cfg.colors.time_left_danger = c;
+        }
 
         if let Some(v) = raw.project_card.show_status_badge {
             cfg.project_card.show_status_badge = v;
@@ -290,6 +321,12 @@ impl Config {
         }
         if let Some(v) = raw.task_card.show_time_limit {
             cfg.task_card.show_time_limit = v;
+        }
+        if let Some(v) = raw.task_card.show_time_left {
+            cfg.task_card.show_time_left = v;
+        }
+        if let Some(v) = raw.task_card.show_time_left_bar {
+            cfg.task_card.show_time_left_bar = v;
         }
         if let Some(v) = raw.task_card.description_max_chars {
             cfg.task_card.description_max_chars = v;
@@ -405,5 +442,40 @@ mod tests {
         assert!(cfg.task_card.show_description);
         assert!(cfg.task_card.show_id_suffix);
         assert!(cfg.task_card.show_priority); // untouched default
+    }
+
+    #[test]
+    fn time_left_colors_have_defaults() {
+        let colors = Colors::default();
+        assert_eq!(colors.time_left_ok, Color::Rgb(88, 199, 138));
+        assert_eq!(colors.time_left_warn, Color::Rgb(240, 180, 60));
+        assert_eq!(colors.time_left_danger, Color::Rgb(240, 90, 90));
+    }
+
+    #[test]
+    fn time_left_color_override_applies() {
+        let raw: RawConfig =
+            serde_json::from_str(r##"{"theme":{"time_left_danger":"#111111"}}"##).unwrap();
+        let cfg = Config::from_raw(raw);
+        assert_eq!(cfg.colors.time_left_danger, Color::Rgb(0x11, 0x11, 0x11));
+        assert_eq!(cfg.colors.time_left_ok, Color::Rgb(88, 199, 138));
+    }
+
+    #[test]
+    fn show_time_left_defaults_true_and_can_be_disabled() {
+        assert!(TaskCardLayout::default().show_time_left);
+        let raw: RawConfig =
+            serde_json::from_str(r#"{"task_card":{"show_time_left":false}}"#).unwrap();
+        let cfg = Config::from_raw(raw);
+        assert!(!cfg.task_card.show_time_left);
+    }
+
+    #[test]
+    fn show_time_left_bar_defaults_false_and_can_be_enabled() {
+        assert!(!TaskCardLayout::default().show_time_left_bar);
+        let raw: RawConfig =
+            serde_json::from_str(r#"{"task_card":{"show_time_left_bar":true}}"#).unwrap();
+        let cfg = Config::from_raw(raw);
+        assert!(cfg.task_card.show_time_left_bar);
     }
 }

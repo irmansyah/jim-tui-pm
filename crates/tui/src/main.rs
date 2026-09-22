@@ -207,6 +207,10 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
         app.begin_search();
         return;
     }
+    if km.matches(Action::ToggleDueToday, key) {
+        app.toggle_due_today();
+        return;
+    }
     if km.matches(Action::Back, key) {
         app.screen = Screen::Projects;
         return;
@@ -294,6 +298,10 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
 
     if km.matches(Action::Quit, key) {
         app.should_quit = true;
+        return;
+    }
+    if km.matches(Action::ToggleDueToday, key) {
+        app.toggle_due_today();
         return;
     }
     if km.matches(Action::Back, key) {

@@ -37,14 +37,19 @@ crates/
                     public JSON contract over HTTP via reqwest — this is
                     what a real external integration would depend on.
                     Used by both `tui` and `cli` so they never duplicate
-                    request/response logic.
+                    request/response logic. Also owns `due.rs`, the
+                    shared "is this task due soon" date math so the
+                    TUI's due-today filter and the CLI's `--due-within`
+                    flag can never drift out of sync.
 
   tui/              Ratatui client (binary: pm-tui). A Trello/Notion-
                     style board rendered in the terminal — see below.
                     `config.rs` loads and merges config.json (colors,
                     card layout, keybindings) at startup; `keymap.rs`
                     holds the remappable Normal-mode action bindings;
-                    `ui/all_tasks.rs` renders the cross-project board.
+                    `datetime.rs` computes the "time left" tag/bar shown
+                    on task cards; `ui/all_tasks.rs` renders the
+                    cross-project board.
 
   cli/              Scriptable command-line client (binary: mypm),
                     covering every CRUD operation for automation/CI use.
@@ -107,16 +112,31 @@ the **unified all-projects board** (see below).
 is its own small card inside its column, with the card border colored
 by **priority** (low = green, medium = blue, high = amber, urgent =
 red) so you can scan urgency at a glance, Trello-label style. The
-focused card gets a bold double border. Cards can also show a **time
-limit** chip (⏱ 3h) when the task has one set.
+focused card gets a bold double border. Cards can also show:
+
+- a **time limit** chip (⏱ 3h) when the task has one set;
+- a **time-left tag** on the meta line, derived from the task's due
+  date (`end_date`): once there's more than a day of runway it reads
+  `Nd left`; under 24h it switches to a short colored countdown
+  (green → yellow → red as the deadline approaches), and an overdue
+  task shows `⚠ OVERDUE` in red;
+- optionally, a full-width **time-left progress bar** on its own row at
+  the bottom of the card (off by default — see `task_card.show_time_left_bar`
+  in the config section below) for a more prominent countdown once
+  under 24h remain.
+
+Press `T` to toggle a **"due today" filter** on the board — narrows both
+this screen and the unified board down to tasks due today or already
+overdue, with a `📅 due today (N)` count in the header while it's active.
 
 **Unified board (`a` from Projects)** — the same 4-column Kanban layout,
 but aggregating every task from every project into one view. Each card
 gets a `[project name]` tag on its meta line so you can tell tasks
-apart. Editing, advancing status, and deleting all work here exactly
-like the per-project board; creating a new task doesn't (a task always
-belongs to a specific project, so `n` only appears on the per-project
-Tasks screen).
+apart, plus the same time-left tag/bar as above. Editing, advancing
+status, and deleting all work here exactly like the per-project board;
+creating a new task doesn't (a task always belongs to a specific
+project, so `n` only appears on the per-project Tasks screen). The `T`
+due-today toggle works here too, independently narrowing this board.
 
 **Creating or editing a task** walks the same 4-step wizard either way
 (pre-filled with existing values when editing):
@@ -172,7 +192,10 @@ loaded (or that it fell back to defaults) to stderr on startup.
       "medium": "#60A5FA",
       "high": "#F0B43C",
       "urgent": "#FF3B6B"
-    }
+    },
+    "time_left_ok": "#58C78A",
+    "time_left_warn": "#F0B43C",
+    "time_left_danger": "#FF3B6B"
   },
   "project_card": {
     "show_status_badge": true,
@@ -185,6 +208,8 @@ loaded (or that it fell back to defaults) to stderr on startup.
     "show_description": true,
     "show_id_suffix": true,
     "show_time_limit": true,
+    "show_time_left": true,
+    "show_time_left_bar": false,
     "description_max_chars": 60
   },
   "keybindings": {
@@ -199,13 +224,17 @@ loaded (or that it fell back to defaults) to stderr on startup.
     "delete": ["d"],
     "refresh": ["r"],
     "back": ["esc", "backspace"],
-    "all_tasks": ["a"]
+    "all_tasks": ["a"],
+    "toggle_due_today": ["T"]
   }
 }
 ```
 
 - **`theme.*`** — any 6-digit hex color (`"#RRGGBB"`). Unknown/invalid
   values are ignored and fall back to the default for that key.
+  `time_left_ok`/`time_left_warn`/`time_left_danger` color the
+  countdown tag/bar as a task's deadline approaches (green → yellow →
+  red).
 - **`project_card.*`** — toggles the status badge, description line, and
   a created-at line on each project card, plus a max length for the
   truncated description. Card height adapts automatically: turning
@@ -214,7 +243,11 @@ loaded (or that it fell back to defaults) to stderr on startup.
 - **`task_card.*`** — same idea for Kanban task cards: toggle the
   priority chip, description line, time-limit chip, and a short `#id`
   suffix, all sharing one meta row (plus a description row when
-  enabled).
+  enabled). `show_time_left` (default `true`) controls the compact
+  `Nd left` tag / inline countdown on that same meta row;
+  `show_time_left_bar` (default `false`) additionally reserves a whole
+  extra row at the bottom of the card for a full-width countdown bar,
+  which only draws once a task is under 24h from its deadline.
 - **`api.base_url`** — default backend URL; still overridable per-run
   via the `PM_API_URL` environment variable, which takes precedence
   over the config file.
@@ -225,9 +258,9 @@ loaded (or that it fell back to defaults) to stderr on startup.
   single character (`"n"`, `"q"`, `"1"`, ...). Omit an action to keep
   its default. **Scope:** only Normal-mode navigation/actions are
   remappable (move, confirm, new, edit, delete, refresh, back, quit,
-  all-tasks). Typing into a title/description field or the numeric
-  time-limit step always accepts literal keys and isn't affected by
-  this section.
+  all-tasks, toggle-due-today). Typing into a title/description field
+  or the numeric time-limit step always accepts literal keys and isn't
+  affected by this section.
 
 ## TUI keybindings
 
@@ -242,10 +275,12 @@ These are the **defaults** — every one of them can be remapped via
 columns · `↑/k ↓/j` move between cards in a column · `Enter`/`Space`
 advance a task to the next status · `n` new task (opens the 4-step
 wizard) · `e` edit the selected task (same wizard, pre-filled) · `d`
-delete · `Esc`/`Backspace` back to projects · `q` quit
+delete · `T` toggle the due-today filter · `Esc`/`Backspace` back to
+projects · `q` quit
 
 **All-projects board:** same as the Tasks screen, minus `n` (task
-creation always happens on a specific project's board).
+creation always happens on a specific project's board); `T` toggles the
+due-today filter here too.
 
 ## The CLI: `mypm`
 
@@ -263,8 +298,8 @@ mypm project update <id> [--name ...] [--description ...] [--status planning|act
 mypm project delete <id>
 
 # Tasks
-mypm task list <project_id> [--json]
-mypm task list-all [--json]                      # every task, every project
+mypm task list <project_id> [--json] [--due-within <days>]
+mypm task list-all [--json] [--due-within <days>]        # every task, every project
 mypm task get <id>
 mypm task create <project_id> --title "Design homepage" [--description ...] [--priority low|medium|high|urgent] [--time-limit <hours>]
 mypm task update <id> [--title ...] [--description ...] [--status todo|in_progress|in_review|done] [--priority ...] [--time-limit <hours>]
@@ -273,6 +308,22 @@ mypm task delete <id>
 # Health check
 mypm health
 ```
+
+`--due-within <days>` filters the list down to tasks whose due date
+(`end_date`) falls within that many days from today — `0` means "due
+today or already overdue," `1` means "today or tomorrow," and so on.
+It's the same date logic the TUI's `T` filter uses, so the two always
+agree:
+
+```bash
+mypm task list-all --due-within 0     # due today or overdue
+mypm task list-all --due-within 2     # due today, tomorrow, or the day after
+mypm task list <project_id> --due-within 1 --json
+```
+
+The plain-text table also grew a `DUE` column (and `mypm task get`
+prints a `Due:` line) showing each task's `end_date`, or `-`/`(none)`
+if it isn't set.
 
 Every subcommand supports `--json` for machine-readable output (handy
 for piping into `jq` or other scripts):
@@ -303,7 +354,12 @@ for full argument reference at any time.
 | DELETE | /api/tasks/:id                    | Delete task                  |
 
 Project/task list reads use a Redis cache-aside pattern (30s TTL);
-writes invalidate the relevant cache key.
+writes invalidate the relevant cache key. Due-date filtering
+(`--due-within` in the CLI, the `T` toggle in the TUI) happens
+**client-side** in the shared `client` crate after fetching — there's no
+corresponding backend query parameter, so it works uniformly against
+both the per-project and cross-project endpoints without any API
+changes.
 
 ## Known issues
 
@@ -329,8 +385,13 @@ see [`CARRYFORWARD.md`](./CARRYFORWARD.md) for full detail on each:
 - Swap Postgres for another store: implement `ProjectRepository`/
   `TaskRepository` in a new `infrastructure::persistence::*` module —
   `application` and `domain` don't change.
-- Add project members, comments, due dates: extend the `Task`/`Project`
+- Add project members or comments: extend the `Task`/`Project`
   entities, migrations, DTOs, `client` models, and use cases following
-  the same pattern.
+  the same pattern used for `start_date`/`end_date` and time limits.
+- Push due-date filtering server-side: today `--due-within`/`T` filter
+  client-side after fetching the full list; adding a query parameter to
+  `GET /api/tasks` and `GET /api/projects/:id/tasks` (plus the matching
+  repository method) would let it scale past a full in-memory filter for
+  very large task lists.
 - Add a new delivery mechanism (e.g. a web UI): depend on `client` the
   same way `tui`/`cli` do — no backend changes needed.

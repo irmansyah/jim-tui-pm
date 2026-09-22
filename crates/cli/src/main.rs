@@ -14,7 +14,7 @@ mod output;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use client::ApiClient;
+use client::{is_due_within_days, ApiClient};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -83,9 +83,20 @@ enum ProjectAction {
 #[derive(Subcommand)]
 enum TaskAction {
     /// List tasks belonging to a project
-    List { project_id: Uuid },
+    List {
+        project_id: Uuid,
+        /// Only show tasks due within N days (0 = due today or overdue,
+        /// 1 = today or tomorrow, etc.)
+        #[arg(long = "due-within")]
+        due_within_days: Option<i64>,
+    },
     /// List every task across every project (the unified board, CLI-side)
-    ListAll,
+    ListAll {
+        /// Only show tasks due within N days (0 = due today or overdue,
+        /// 1 = today or tomorrow, etc.)
+        #[arg(long = "due-within")]
+        due_within_days: Option<i64>,
+    },
     /// Get a single task by id
     Get { id: Uuid },
     /// Create a new task in a project
@@ -185,12 +196,18 @@ async fn run_project_action(client: &ApiClient, action: ProjectAction, json: boo
 
 async fn run_task_action(client: &ApiClient, action: TaskAction, json: bool) -> Result<()> {
     match action {
-        TaskAction::List { project_id } => {
-            let tasks = client.list_tasks(project_id).await?;
+        TaskAction::List { project_id, due_within_days } => {
+            let mut tasks = client.list_tasks(project_id).await?;
+            if let Some(days) = due_within_days {
+                tasks.retain(|t| is_due_within_days(&t.end_date, days));
+            }
             output::print_tasks(&tasks, json);
         }
-        TaskAction::ListAll => {
-            let tasks = client.list_all_tasks().await?;
+        TaskAction::ListAll { due_within_days } => {
+            let mut tasks = client.list_all_tasks().await?;
+            if let Some(days) = due_within_days {
+                tasks.retain(|t| is_due_within_days(&t.end_date, days));
+            }
             output::print_tasks(&tasks, json);
         }
         TaskAction::Get { id } => {

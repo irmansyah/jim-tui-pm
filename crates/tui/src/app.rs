@@ -2,7 +2,7 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
 use uuid::Uuid;
 
-use client::{ApiClient, ProjectView, TaskView};
+use client::{is_due_within_days, ApiClient, ProjectView, TaskView};
 
 use crate::calendar::CalendarState;
 use crate::config::Config;
@@ -263,6 +263,9 @@ pub struct App {
     pub task_picker_selected: usize,
     pub search_query: TextInput,
     pub search_include_done: bool,
+    /// When on, both boards only show tasks due today (or overdue),
+    /// per `client::is_due_within_days(_, 0)`.
+    pub due_today_only: bool,
 
 
     /// Set right before entering `InputMode::ConfirmDelete`; consumed
@@ -308,6 +311,7 @@ impl App {
             task_picker_selected: 0,
             search_query: TextInput::default(),
             search_include_done: false,
+            due_today_only: false,
             pending_delete: None,
             viewing_task: None,
             status_message: None,
@@ -610,13 +614,12 @@ impl App {
         crate::fuzzy::fuzzy_match(&haystack, query).is_some()
     }
     
-    /// Whether `task` should show on either board right now. If there's
-    /// no active search query, everything shows (including "done").
-    /// While searching, "done" tasks are excluded unless
-    /// `search_include_done` is on.
     pub fn task_visible(&self, task: &TaskView) -> bool {
         let searching = !self.search_query.value.trim().is_empty();
         if searching && !self.search_include_done && task.status == "done" {
+            return false;
+        }
+        if self.due_today_only && !is_due_within_days(&task.end_date, 0) {
             return false;
         }
         self.task_matches_search(task)
@@ -624,6 +627,14 @@ impl App {
 
     pub fn toggle_search_include_done(&mut self) {
         self.search_include_done = !self.search_include_done;
+        self.clamp_task_selection();
+        self.clamp_all_task_selection();
+    }
+    
+    /// Toggles the "due today" filter (today's UTC calendar date, or
+    /// already overdue) on both boards.
+    pub fn toggle_due_today(&mut self) {
+        self.due_today_only = !self.due_today_only;
         self.clamp_task_selection();
         self.clamp_all_task_selection();
     }

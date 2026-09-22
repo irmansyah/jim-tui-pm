@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-OLD_VOLUMES=("jim-term-pm_pgdata" "jimcast-terminal-pm_pgdata" "pm-app_pgdata")
+OLD_VOLUMES=("jim-tui-pm_pgdata" "jimcast-terminal-pm_pgdata" "pm-app_pgdata")
 BACKUP_FILE="pm_app_backup.sql"
 
 echo "=== Step 1: checking each old volume for real data ==="

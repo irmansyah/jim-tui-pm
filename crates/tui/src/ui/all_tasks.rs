@@ -64,6 +64,17 @@ pub fn render(f: &mut Frame, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+    if app.due_today_only {
+        let due_count: usize = (0..TASK_COLUMNS.len())
+            .map(|i| app.all_tasks_in_column(i).len())
+            .sum();
+        header_spans.push(Span::styled(
+            format!("  \u{1F4C5} due today ({due_count})"),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 

@@ -7,6 +7,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::datetime::{time_left, TimeLeft};
 use crate::app::{App, InputMode, TASK_COLUMNS};
 use crate::config::{Colors, TaskCardLayout};
 use crate::keymap::Action;
@@ -46,6 +47,17 @@ pub fn render(f: &mut Frame, app: &App) {
         header_spans.push(Span::styled(
             "  \u{2194} more columns off-screen",
             Style::default().fg(app.config.colors.text_muted),
+        ));
+    }
+    if app.due_today_only {
+        let due_count: usize = (0..TASK_COLUMNS.len())
+            .map(|i| app.tasks_in_column(i).len())
+            .sum();
+        header_spans.push(Span::styled(
+            format!("  \u{1F4C5} due today ({due_count})"),
+            Style::default()
+                .fg(app.config.colors.text_primary)
+                .add_modifier(Modifier::BOLD),
         ));
     }
     if !app.search_query.value.is_empty() {
@@ -100,8 +112,9 @@ pub fn render(f: &mut Frame, app: &App) {
     } else {
         let footer_text = app.status_message.clone().unwrap_or_else(|| {
             format!(
-                " {} search   {} help \u{2014} full keybinding list",
+                " {} search   {} due today   {} help \u{2014} full keybinding list",
                 app.config.keymap.hint(Action::Search),
+                app.config.keymap.hint(Action::ToggleDueToday),
                 app.config.keymap.hint(Action::Help)
             )
         });
@@ -339,10 +352,13 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
 /// the fullest.
 pub fn card_height(layout: &TaskCardLayout) -> u16 {
     let mut h: u16 = 3; // 2 borders + title
-    if layout.show_priority || layout.show_id_suffix || layout.show_time_limit {
+    if layout.show_priority || layout.show_id_suffix || layout.show_time_limit || layout.show_time_left {
         h += 1;
     }
     if layout.show_description {
+        h += 1;
+    }
+    if layout.show_time_left_bar {
         h += 1;
     }
     h
@@ -405,28 +421,45 @@ pub fn render_task_card(
     );
     row += 1;
 
-    let show_meta = layout.show_priority || layout.show_id_suffix || layout.show_time_limit || project_tag.is_some();
+    let show_meta = layout.show_priority
+        || layout.show_id_suffix
+        || layout.show_time_limit
+        || layout.show_time_left
+        || project_tag.is_some();
     if row < inner.y + inner.height && show_meta {
-        let mut parts = Vec::new();
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let push_part = |spans: &mut Vec<Span<'static>>, text: String, color: Color| {
+            if !spans.is_empty() {
+                spans.push(Span::raw("   "));
+            }
+            spans.push(Span::styled(text, Style::default().fg(color)));
+        };
+
         if let Some(tag) = project_tag {
-            parts.push(format!("[{tag}]"));
+            push_part(&mut spans, format!("[{tag}]"), accent);
         }
         if layout.show_priority {
-            parts.push(format!("\u{25cf} {}", priority_label(&task.priority)));
+            push_part(&mut spans, format!("\u{25cf} {}", priority_label(&task.priority)), accent);
         }
         if layout.show_time_limit {
             if let Some(h) = task.time_limit_hours {
-                parts.push(format!("\u{23F1} {h}h"));
+                push_part(&mut spans, format!("\u{23F1} {h}h"), accent);
+            }
+        }
+        if layout.show_time_left {
+            if let Some(tl) = time_left(&task.end_date) {
+                let (label, color) = time_left_tag(tl, colors);
+                push_part(&mut spans, label, color);
             }
         }
         if layout.show_id_suffix {
-            parts.push(format!("#{}", task.short_id()));
+            push_part(&mut spans, format!("#{}", task.short_id()), accent);
         }
-        if !parts.is_empty() {
-            let meta_line = Paragraph::new(Line::from(Span::styled(
-                format!(" {}", truncate(&parts.join("   "), inner.width as usize)),
-                Style::default().fg(accent),
-            )));
+
+        if !spans.is_empty() {
+            let mut line_spans = vec![Span::raw(" ")];
+            line_spans.extend(spans);
+            let meta_line = Paragraph::new(Line::from(line_spans));
             f.render_widget(
                 meta_line,
                 Rect {
@@ -457,6 +490,20 @@ pub fn render_task_card(
                 width: inner.width,
                 height: 1,
             },
+        );
+    }
+
+    if row < inner.y + inner.height && layout.show_time_left_bar {
+        render_time_left_row(
+            f,
+            Rect {
+                x: inner.x,
+                y: row,
+                width: inner.width,
+                height: 1,
+            },
+            task,
+            colors,
         );
     }
 }
@@ -503,4 +550,80 @@ fn truncate(s: &str, max: usize) -> String {
         let truncated: String = s.chars().take(max.saturating_sub(1)).collect();
         format!("{truncated}\u{2026}")
     }
+}
+
+/// A short block-bar showing fraction of the last 24h remaining, e.g.
+/// "▰▰▰▱▱". Only meaningful for `TimeLeft::Hours`.
+fn time_left_bar(hours: f64) -> String {
+    const WIDTH: usize = 5;
+    let frac = (hours / 24.0).clamp(0.0, 1.0);
+    let filled = (frac * WIDTH as f64).round() as usize;
+    format!(
+        "{}{}",
+        "\u{25B0}".repeat(filled),
+        "\u{25B1}".repeat(WIDTH - filled)
+    )
+}
+
+/// Renders a `TimeLeft` as (label, color): a plain "Nd left" tag once
+/// there's more than a day of runway, otherwise a countdown bar colored
+/// green/yellow/red by urgency.
+fn time_left_tag(tl: TimeLeft, colors: &Colors) -> (String, Color) {
+    match tl {
+        TimeLeft::Days(d) => (format!("{d}d left"), colors.text_muted),
+        TimeLeft::Hours(h) if h < 4.0 => {
+            (format!("{} {}h left", time_left_bar(h), h.round() as i64), colors.time_left_danger)
+        }
+        TimeLeft::Hours(h) if h < 12.0 => {
+            (format!("{} {}h left", time_left_bar(h), h.round() as i64), colors.time_left_warn)
+        }
+        TimeLeft::Hours(h) => {
+            (format!("{} {}h left", time_left_bar(h), h.round() as i64), colors.time_left_ok)
+        }
+        TimeLeft::Overdue => ("\u{26A0} OVERDUE".to_string(), colors.time_left_danger),
+    }
+}
+
+/// Full-width "hours left" progress bar for the bottom row of a task
+/// card. Only draws anything once under 24h remain (over a day out, the
+/// "Nd left" tag on the meta line already covers it) — otherwise the row
+/// is simply left blank, so enabling this never adds noise to far-off
+/// tasks.
+fn render_time_left_row(f: &mut Frame, area: Rect, task: &TaskView, colors: &Colors) {
+    let width = area.width as usize;
+    if width == 0 {
+        return;
+    }
+
+    let (fill_frac, color, suffix) = match time_left(&task.end_date) {
+        Some(TimeLeft::Hours(h)) if h < 4.0 => (h / 24.0, colors.time_left_danger, format!(" {}h left", h.round() as i64)),
+        Some(TimeLeft::Hours(h)) if h < 12.0 => (h / 24.0, colors.time_left_warn, format!(" {}h left", h.round() as i64)),
+        Some(TimeLeft::Hours(h)) => (h / 24.0, colors.time_left_ok, format!(" {}h left", h.round() as i64)),
+        Some(TimeLeft::Overdue) => (0.0, colors.time_left_danger, " OVERDUE".to_string()),
+        // Days out, or no end_date at all: nothing to draw on this row.
+        Some(TimeLeft::Days(_)) | None => return,
+    };
+
+    let suffix: String = if suffix.chars().count() >= width {
+        suffix.chars().take(width).collect()
+    } else {
+        suffix
+    };
+    let bar_width = width.saturating_sub(suffix.chars().count());
+    let filled = ((fill_frac.clamp(0.0, 1.0)) * bar_width as f64).round() as usize;
+    let filled = filled.min(bar_width);
+
+    let mut spans = Vec::new();
+    if filled > 0 {
+        spans.push(Span::styled("\u{2588}".repeat(filled), Style::default().fg(color)));
+    }
+    if bar_width > filled {
+        spans.push(Span::styled(
+            "\u{2591}".repeat(bar_width - filled),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    spans.push(Span::styled(suffix, Style::default().fg(color)));
+
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

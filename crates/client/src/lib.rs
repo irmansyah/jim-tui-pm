@@ -8,5 +8,7 @@
 pub mod api_client;
 pub mod models;
 
+mod due;
+pub use due::{is_due_today, is_due_within_days};
 pub use api_client::ApiClient;
 pub use models::*;

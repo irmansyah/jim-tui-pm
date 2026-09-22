@@ -37,6 +37,7 @@ pub enum Action {
     ReorderDown,
     PickTask,
     Search,
+    ToggleDueToday,
     Help,
 }
 
@@ -108,6 +109,7 @@ impl Default for Keymap {
         bindings.insert(Action::ReorderDown, vec![KeyCode::Char('J')]);
         bindings.insert(Action::PickTask, vec![KeyCode::Char('p')]);
         bindings.insert(Action::Search, vec![KeyCode::Char('/')]);
+        bindings.insert(Action::ToggleDueToday, vec![KeyCode::Char('T')]);
         bindings.insert(Action::Help, vec![KeyCode::Char('?')]);
         Self { bindings }
     }
@@ -172,6 +174,7 @@ pub struct RawKeymap {
     reorder_down: Option<Vec<String>>,
     pick_task: Option<Vec<String>>,
     search: Option<Vec<String>>,
+    toggle_due_today: Option<Vec<String>>,
     help: Option<Vec<String>>,
 }
 
@@ -211,6 +214,7 @@ impl Keymap {
         apply(Action::ReorderDown, raw.reorder_down);
         apply(Action::PickTask, raw.pick_task);
         apply(Action::Search, raw.search);
+        apply(Action::ToggleDueToday, raw.toggle_due_today);
         apply(Action::Help, raw.help);
 
         km

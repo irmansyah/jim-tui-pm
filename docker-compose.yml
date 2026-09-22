@@ -6,8 +6,9 @@
 # volume is always `pmapp_dev_pgdata` regardless of what this folder is
 # called or gets renamed to. Without this, Compose derives the volume
 # name from the directory name, which is why past renames of this repo
-# (jim-term-pm / jimcast-terminal-pm / pm-app) each silently created a
+# (jim-tui-pm / jimcast-terminal-pm / pm-app) each silently created a
 # brand-new empty volume and orphaned the old one's data.
+name: jim-tui-pm
 
 services:
   postgres:

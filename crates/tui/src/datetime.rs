@@ -2,7 +2,7 @@
 //! Shared date/time formatting for anything the API hands back as an
 //! RFC3339 string (created_at, updated_at, task start/end dates).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 
 /// Formats an RFC3339 timestamp string as a human-readable date and
 /// time, e.g. "Sep 11, 2026 14:30 UTC". Falls back to the raw string
@@ -49,6 +49,14 @@ pub fn time_left(end_date: &Option<String>) -> Option<TimeLeft> {
     } else {
         TimeLeft::Hours(hours)
     })
+}
+
+/// Current time for the top-of-screen clock: local system time plus its
+/// UTC offset, e.g. "14:32:05 (UTC+02:00)" — reads correctly no matter
+/// what timezone the terminal is actually running in.
+pub fn clock_string() -> String {
+    let now = Local::now();
+    format!("{} (UTC{})", now.format("%H:%M"), now.format("%:z"))
 }
 
 #[cfg(test)]

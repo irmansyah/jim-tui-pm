@@ -375,13 +375,17 @@ pub fn render_task_card(
     colors: &Colors,
     project_tag: Option<&str>,
 ) {
+
     let accent = colors.priority(&task.priority);
 
     let border_style = if selected {
-        Style::default().fg(accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(colors.text_primary)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(accent)
+        Style::default().fg(colors.text_muted)
     };
+
     let title_style = if selected {
         Style::default()
             .fg(colors.text_primary)

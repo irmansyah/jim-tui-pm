@@ -135,7 +135,7 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
         Line::from(vec![
             Span::styled("Status:      ", muted),
             Span::styled(
-                task_status_label(&task.status),
+                task_status_label(&app.config, &task.status),
                 Style::default().fg(app.config.colors.task_status(&task.status)),
             ),
         ]),
@@ -586,7 +586,7 @@ pub fn render_task_picker(f: &mut Frame, app: &App) {
         let line = Line::from(vec![
             Span::styled(format!("{marker}{}", task.title), style),
             Span::styled(
-                format!("  [{}]", task_status_label(&task.status)),
+                format!("  [{}]", task_status_label(&app.config, &task.status)),
                 Style::default().fg(accent),
             ),
         ]);

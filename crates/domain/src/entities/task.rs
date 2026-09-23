@@ -3,38 +3,23 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskStatus {
-    Todo,
-    InProgress,
-    InReview,
-    Done,
-}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TaskStatus(pub String);
 
 impl Default for TaskStatus {
     fn default() -> Self {
-        TaskStatus::Todo
+        TaskStatus("todo".to_string())
     }
 }
 
 impl TaskStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            TaskStatus::Todo => "todo",
-            TaskStatus::InProgress => "in_progress",
-            TaskStatus::InReview => "in_review",
-            TaskStatus::Done => "done",
-        }
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 
     pub fn from_str(s: &str) -> Self {
-        match s {
-            "in_progress" => TaskStatus::InProgress,
-            "in_review" => TaskStatus::InReview,
-            "done" => TaskStatus::Done,
-            _ => TaskStatus::Todo,
-        }
+        TaskStatus(s.to_string())
     }
 }
 

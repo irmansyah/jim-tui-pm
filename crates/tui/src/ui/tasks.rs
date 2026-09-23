@@ -8,7 +8,7 @@ use ratatui::{
 };
 
 use crate::datetime::{time_left, TimeLeft};
-use crate::app::{App, InputMode, TASK_COLUMNS};
+use crate::app::App;
 use crate::config::{Colors, TaskCardLayout};
 use crate::keymap::Action;
 use crate::models_ext::TaskViewExt;
@@ -50,7 +50,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if app.due_today_only {
-        let due_count: usize = (0..TASK_COLUMNS.len())
+        let due_count: usize = (0..app.column_count())
             .map(|i| app.tasks_in_column(i).len())
             .sum();
         header_spans.push(Span::styled(
@@ -61,7 +61,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if !app.search_query.value.is_empty() {
-        let match_count: usize = (0..TASK_COLUMNS.len())
+        let match_count: usize = (0..app.column_count())
             .map(|i| app.tasks_in_column(i).len())
             .sum();
         let done_note = if app.search_include_done {
@@ -123,6 +123,8 @@ pub fn render(f: &mut Frame, app: &App) {
     f.render_widget(footer, chunks[2]);
 }
 
+use crate::app::InputMode;
+
 // ---------------- Column collapsing (config.board.hide_panel) ----------------
 
 /// How a Kanban column should render given `config.board.hide_panel`.
@@ -139,28 +141,29 @@ pub(crate) enum ColumnSlot {
 
 const PEEK_WIDTH: u16 = 11;
 
-/// Splits `TASK_COLUMNS` at `hide_panel` into group A (before it) and
-/// group B (it, and everything after). Whichever group doesn't contain
-/// `selected_column` collapses to one `Peek` slot; the other renders
-/// each of its columns `Full`. Returns all-`Full` if `hide_panel` is
-/// unset, unrecognized, or names the very first column (nothing to split
-/// into two non-empty groups).
+/// Splits `app.config.task_statuses` at `hide_panel` into group A (before
+/// it) and group B (it, and everything after). Whichever group doesn't
+/// contain `selected_column` collapses to one `Peek` slot; the other
+/// renders each of its columns `Full`. Returns all-`Full` if
+/// `hide_panel` is unset, unrecognized, or names the very first column
+/// (nothing to split into two non-empty groups).
 pub(crate) fn compute_column_slots(app: &App, selected_column: usize) -> Vec<ColumnSlot> {
+    let column_count = app.column_count();
     let hide_index = app
         .config
         .board
         .hide_panel
         .as_deref()
-        .and_then(|s| TASK_COLUMNS.iter().position(|c| *c == s));
+        .and_then(|s| app.config.task_statuses.iter().position(|c| c.id == s));
 
     match hide_index {
-        None => (0..TASK_COLUMNS.len()).map(ColumnSlot::Full).collect(),
-        Some(h) if h == 0 || h >= TASK_COLUMNS.len() => {
-            (0..TASK_COLUMNS.len()).map(ColumnSlot::Full).collect()
+        None => (0..column_count).map(ColumnSlot::Full).collect(),
+        Some(h) if h == 0 || h >= column_count => {
+            (0..column_count).map(ColumnSlot::Full).collect()
         }
         Some(h) => {
             let group_a: Vec<usize> = (0..h).collect();
-            let group_b: Vec<usize> = (h..TASK_COLUMNS.len()).collect();
+            let group_b: Vec<usize> = (h..column_count).collect();
             if selected_column < h {
                 let mut slots: Vec<ColumnSlot> =
                     group_a.into_iter().map(ColumnSlot::Full).collect();
@@ -215,7 +218,8 @@ pub(crate) fn render_peek_column(
     let Some(&first_idx) = indices.first() else {
         return;
     };
-    let accent = app.config.colors.task_status(TASK_COLUMNS[first_idx]);
+    let first_status = app.status_id(first_idx).to_string();
+    let accent = app.config.colors.task_status(&first_status);
 
     let block = Block::default()
         .border_type(BorderType::Rounded)
@@ -237,12 +241,15 @@ pub(crate) fn render_peek_column(
         if lines.len() as u16 >= inner.height {
             break;
         }
-        let status = TASK_COLUMNS[idx];
-        let status_accent = app.config.colors.task_status(status);
+        let status = app.status_id(idx).to_string();
+        let status_accent = app.config.colors.task_status(&status);
         let count = count_fn(idx);
         let suffix = format!(" ({count})");
         let label_budget = (inner.width as usize).saturating_sub(suffix.len());
-        let label: String = task_status_label(status).chars().take(label_budget).collect();
+        let label: String = task_status_label(&app.config, &status)
+            .chars()
+            .take(label_budget)
+            .collect();
         lines.push(Line::from(Span::styled(
             format!("{label}{suffix}"),
             Style::default().fg(status_accent),
@@ -259,7 +266,7 @@ fn render_board(f: &mut Frame, area: Rect, app: &App) {
     for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
         match slot {
             ColumnSlot::Full(col_idx) => {
-                render_column(f, *rect, app, *col_idx, TASK_COLUMNS[*col_idx]);
+                render_column(f, *rect, app, *col_idx, app.status_id(*col_idx));
             }
             ColumnSlot::Peek(indices) => {
                 let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
@@ -284,7 +291,7 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
 
     let title = Line::from(vec![
         Span::styled(
-            format!(" {} ", task_status_label(status)),
+            format!(" {} ", task_status_label(&app.config, status)),
             Style::default().fg(accent).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
@@ -366,6 +373,11 @@ pub fn card_height(layout: &TaskCardLayout) -> u16 {
 
 /// `project_tag`, when set, renders a `[project name]` chip on the meta
 /// line — used by the unified all-projects board to disambiguate cards.
+///
+/// The card's border stays neutral (muted, or bold/double when
+/// selected) rather than priority-colored — priority is already called
+/// out on the meta line's `●` chip, so coloring the border too would be
+/// redundant.
 pub fn render_task_card(
     f: &mut Frame,
     area: Rect,
@@ -375,7 +387,6 @@ pub fn render_task_card(
     colors: &Colors,
     project_tag: Option<&str>,
 ) {
-
     let accent = colors.priority(&task.priority);
 
     let border_style = if selected {
@@ -385,7 +396,6 @@ pub fn render_task_card(
     } else {
         Style::default().fg(colors.text_muted)
     };
-
     let title_style = if selected {
         Style::default()
             .fg(colors.text_primary)

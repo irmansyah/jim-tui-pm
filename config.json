@@ -13,6 +13,8 @@
       "archived": "#78788A"
     },
     "task_status": {
+      "idea": "#B496FF",
+      "bug": "#FF5C5C",
       "todo": "#94A3B8",
       "in_progress": "#60A5FA",
       "in_review": "#F0B43C",
@@ -28,6 +30,14 @@
     "time_left_warn": "#F0B43C",
     "time_left_danger": "#FF3B6B"
   },
+  "task_statuses": [
+    { "id": "idea", "label": "IDEA" },
+    { "id": "todo", "label": "TO DO" },
+    { "id": "in_progress", "label": "IN PROGRESS" },
+    { "id": "bug", "label": "BUG" },
+    { "id": "in_review", "label": "IN REVIEW" },
+    { "id": "done", "label": "DONE" }
+  ],
   "project_card": {
     "show_status_badge": true,
     "show_description": true,

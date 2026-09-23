@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, InputMode, TASK_COLUMNS};
+use crate::app::{App, InputMode};
 use crate::keymap::Action;
 use crate::ui::tasks::{
     card_height, compute_column_slots, cursor_line, layout_column_slots, render_peek_column,
@@ -46,7 +46,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if !app.search_query.value.is_empty() {
-        let match_count: usize = (0..TASK_COLUMNS.len())
+        let match_count: usize = (0..app.column_count())
             .map(|i| app.all_tasks_in_column(i).len())
             .sum();
         let done_note = if app.search_include_done {
@@ -65,7 +65,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if app.due_today_only {
-        let due_count: usize = (0..TASK_COLUMNS.len())
+        let due_count: usize = (0..app.column_count())
             .map(|i| app.all_tasks_in_column(i).len())
             .sum();
         header_spans.push(Span::styled(
@@ -125,7 +125,7 @@ fn render_board(f: &mut Frame, area: Rect, app: &App) {
     for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
         match slot {
             ColumnSlot::Full(col_idx) => {
-                render_column(f, *rect, app, *col_idx, TASK_COLUMNS[*col_idx]);
+                render_column(f, *rect, app, *col_idx, app.status_id(*col_idx));
             }
             ColumnSlot::Peek(indices) => {
                 let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
@@ -150,7 +150,7 @@ fn render_column(f: &mut Frame, area: Rect, app: &App, col_idx: usize, status: &
 
     let title = Line::from(vec![
         Span::styled(
-            format!(" {} ", task_status_label(status)),
+            format!(" {} ", task_status_label(&app.config, status)),
             Style::default().fg(accent).add_modifier(Modifier::BOLD),
         ),
         Span::styled(

@@ -34,6 +34,7 @@ const CONFIG_FILENAME: &str = "config.json";
 pub struct Config {
     pub api_base_url: String,
     pub colors: Colors,
+    pub task_statuses: Vec<StatusDef>,
     pub project_card: ProjectCardLayout,
     pub task_card: TaskCardLayout,
     pub board: BoardLayout,
@@ -47,8 +48,6 @@ pub struct Colors {
     project_status: HashMap<String, Color>,
     task_status: HashMap<String, Color>,
     priority: HashMap<String, Color>,
-    /// Colors for the "time left" tag/bar on task cards: plenty of
-    /// runway, getting tight (4-12h), and critical (<4h or overdue).
     pub time_left_ok: Color,
     pub time_left_warn: Color,
     pub time_left_danger: Color,
@@ -75,6 +74,12 @@ impl Colors {
             .copied()
             .unwrap_or(self.text_primary)
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct StatusDef {
+    pub id: String,
+    pub label: String,
 }
 
 /// Which fields show up on each project card, and how they're trimmed.
@@ -117,6 +122,12 @@ impl Default for Config {
             task_card: TaskCardLayout::default(),
             board: BoardLayout::default(),
             keymap: Keymap::default(),
+            task_statuses: vec![
+                StatusDef { id: "todo".into(), label: "TO DO".into() },
+                StatusDef { id: "in_progress".into(), label: "IN PROGRESS".into() },
+                StatusDef { id: "in_review".into(), label: "IN REVIEW".into() },
+                StatusDef { id: "done".into(), label: "DONE".into() },
+            ],
         }
     }
 }
@@ -197,6 +208,14 @@ struct RawConfig {
     task_card: RawTaskCard,
     board: RawBoard,
     keybindings: RawKeymap,
+    task_statuses: Vec<RawStatusDef>
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct RawStatusDef {
+    id: String,
+    label: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -297,6 +316,22 @@ impl Config {
             cfg.colors.time_left_danger = c;
         }
 
+        if !raw.task_statuses.is_empty() {
+            let statuses: Vec<StatusDef> = raw.task_statuses
+                .into_iter()
+                .filter(|s| !s.id.trim().is_empty())
+                .map(|s| {
+                    let label = s.label.unwrap_or_else(|| {
+                        s.id.to_uppercase().replace('_', " ")
+                    });
+                    StatusDef { id: s.id, label }
+                })
+                .collect();
+            if !statuses.is_empty() {
+                cfg.task_statuses = statuses;
+            }
+        }
+
         if let Some(v) = raw.project_card.show_status_badge {
             cfg.project_card.show_status_badge = v;
         }
@@ -342,6 +377,14 @@ impl Config {
         cfg.keymap = Keymap::from_raw(raw.keybindings);
 
         cfg
+    }
+
+    pub fn status_label(&self, id: &str) -> String {
+        self.task_statuses
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.label.clone())
+            .unwrap_or_else(|| id.to_string())
     }
 
     fn load_from(path: &Path) -> anyhow::Result<Config> {

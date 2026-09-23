@@ -233,7 +233,7 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::Confirm, key) {
         if let Some(task) = app.selected_task().cloned() {
-            let next_status = App::next_status(&task.status).to_string();
+            let next_status = app.next_status(&task.status);
             if let Err(e) = app.client.update_task_status(task.id, next_status).await {
                 app.status_message = Some(format!("Update failed: {e}"));
             }
@@ -244,7 +244,7 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::Regress, key) {
         if let Some(task) = app.selected_task().cloned() {
-            let prev_status = App::prev_status(&task.status).to_string();
+            let prev_status = app.prev_status(&task.status);
             if let Err(e) = app.client.update_task_status(task.id, prev_status).await {
                 app.status_message = Some(format!("Update failed: {e}"));
             }
@@ -326,7 +326,8 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::Confirm, key) {
         if let Some(task) = app.selected_all_task().cloned() {
-            let next_status = App::next_status(&task.status).to_string();
+            // let next_status = App::next_status(&task.status).to_string();
+            let next_status = app.next_status(&task.status);
             if let Err(e) = app.client.update_task_status(task.id, next_status).await {
                 app.status_message = Some(format!("Update failed: {e}"));
             }
@@ -337,7 +338,7 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::Regress, key) {
         if let Some(task) = app.selected_all_task().cloned() {
-            let prev_status = App::prev_status(&task.status).to_string();
+            let prev_status = app.prev_status(&task.status);
             if let Err(e) = app.client.update_task_status(task.id, prev_status).await {
                 app.status_message = Some(format!("Update failed: {e}"));
             }

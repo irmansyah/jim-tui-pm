@@ -8,10 +8,6 @@ use crate::calendar::CalendarState;
 use crate::config::Config;
 use crate::text_input::TextInput;
 
-/// Kanban column order — index into this array is the "column" the rest
-/// of the app refers to.
-pub const TASK_COLUMNS: [&str; 4] = ["todo", "in_progress", "in_review", "done"];
-
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Screen {
     Projects,
@@ -374,22 +370,33 @@ impl App {
             .unwrap_or_else(|| project_id.to_string().chars().take(8).collect())
     }
 
-    pub fn next_status(current: &str) -> &'static str {
-        match current {
-            "todo" => "in_progress",
-            "in_progress" => "in_review",
-            "in_review" => "done",
-            _ => "todo",
-        }
+    // ---------------- Task status columns (config-driven) ----------------
+
+    /// Number of Kanban columns, driven by `config.task_statuses`.
+    pub fn column_count(&self) -> usize {
+        self.config.task_statuses.len()
     }
 
-    pub fn prev_status(current: &str) -> &'static str {
-        match current {
-            "in_progress" => "todo",
-            "in_review" => "in_progress",
-            "done" => "in_review",
-            _ => "todo",
-        }
+    /// The status id backing a given column index.
+    pub fn status_id(&self, column: usize) -> &str {
+        self.config.task_statuses[column].id.as_str()
+    }
+
+    /// The status that comes after `current` in the configured column
+    /// order, wrapping around. Falls back to the first column if
+    /// `current` isn't a known status.
+    pub fn next_status(&self, current: &str) -> String {
+        let statuses = &self.config.task_statuses;
+        let idx = statuses.iter().position(|s| s.id == current).unwrap_or(0);
+        statuses[(idx + 1) % statuses.len()].id.clone()
+    }
+
+    /// The status that comes before `current`, wrapping around.
+    pub fn prev_status(&self, current: &str) -> String {
+        let statuses = &self.config.task_statuses;
+        let idx = statuses.iter().position(|s| s.id == current).unwrap_or(0);
+        let prev = if idx == 0 { statuses.len() - 1 } else { idx - 1 };
+        statuses[prev].id.clone()
     }
 
     // ---------------- Project sorting ----------------
@@ -668,7 +675,7 @@ impl App {
 
     /// Tasks belonging to a given Kanban column, in list order.
     pub fn tasks_in_column(&self, column: usize) -> Vec<&TaskView> {
-        let status = TASK_COLUMNS[column];
+        let status = self.status_id(column);
         self.tasks
             .iter()
             .filter(|t| t.status == status && self.task_visible(t))
@@ -695,7 +702,7 @@ impl App {
     /// After a task moves to a new status, follow it to its new column so
     /// the cursor doesn't jump somewhere unrelated.
     pub fn focus_task(&mut self, id: Uuid) {
-        for col in 0..TASK_COLUMNS.len() {
+        for col in 0..self.column_count() {
             if let Some(row) = self.tasks_in_column(col).iter().position(|t| t.id == id) {
                 self.selected_column = col;
                 self.selected_row = row;
@@ -716,7 +723,7 @@ impl App {
     }
 
     pub fn move_column_right(&mut self) {
-        if self.selected_column < TASK_COLUMNS.len() - 1 {
+        if self.selected_column < self.column_count() - 1 {
             self.selected_column += 1;
             self.clamp_task_selection();
         }
@@ -745,7 +752,7 @@ impl App {
     // ---------------- Unified "all projects" board ----------------
 
     pub fn all_tasks_in_column(&self, column: usize) -> Vec<&TaskView> {
-        let status = TASK_COLUMNS[column];
+        let status = self.status_id(column);
         self.all_tasks
             .iter()
             .filter(|t| t.status == status && self.task_visible(t))
@@ -769,7 +776,7 @@ impl App {
     }
 
     pub fn focus_all_task(&mut self, id: Uuid) {
-        for col in 0..TASK_COLUMNS.len() {
+        for col in 0..self.column_count() {
             if let Some(row) = self.all_tasks_in_column(col).iter().position(|t| t.id == id) {
                 self.all_selected_column = col;
                 self.all_selected_row = row;
@@ -787,7 +794,7 @@ impl App {
     }
 
     pub fn move_all_column_right(&mut self) {
-        if self.all_selected_column < TASK_COLUMNS.len() - 1 {
+        if self.all_selected_column < self.column_count() - 1 {
             self.all_selected_column += 1;
             self.clamp_all_task_selection();
         }

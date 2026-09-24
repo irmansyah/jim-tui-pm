@@ -110,7 +110,7 @@ pub struct TaskCardLayout {
 
 #[derive(Debug, Clone, Default)]
 pub struct BoardLayout {
-    pub hide_panel: Option<String>,
+    pub visible_panels: Option<usize>,
 }
 
 impl Default for Config {
@@ -261,7 +261,7 @@ struct RawTaskCard {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RawBoard {
-    hide_panel: Option<String>,
+    visible_panels: Option<usize>,
 }
 
 fn parse_color(hex: &str) -> Option<Color> {
@@ -367,10 +367,9 @@ impl Config {
             cfg.task_card.description_max_chars = v;
         }
 
-        if let Some(v) = raw.board.hide_panel {
-            let v = v.trim().to_string();
-            if !v.is_empty() {
-                cfg.board.hide_panel = Some(v);
+        if let Some(v) = raw.board.visible_panels {
+            if v > 0 {
+                cfg.board.visible_panels = Some(v);
             }
         }
 

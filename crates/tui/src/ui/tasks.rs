@@ -8,7 +8,7 @@ use ratatui::{
 };
 
 use crate::datetime::{time_left, TimeLeft};
-use crate::app::App;
+use crate::app::{App, InputMode};
 use crate::config::{Colors, TaskCardLayout};
 use crate::keymap::Action;
 use crate::models_ext::TaskViewExt;
@@ -27,9 +27,8 @@ pub fn render(f: &mut Frame, app: &App) {
         .map(|id| app.project_name(id))
         .unwrap_or_else(|| "Tasks".to_string());
 
-    let has_peek = compute_column_slots(app, app.selected_column)
-        .iter()
-        .any(|s| matches!(s, ColumnSlot::Peek(_)));
+    let (win_start, win_count) = compute_window(app, app.selected_column);
+    let total_columns = app.column_count();
 
     let mut header_spans = vec![
         Span::styled(
@@ -43,14 +42,19 @@ pub fn render(f: &mut Frame, app: &App) {
             Style::default().fg(app.config.colors.text_muted),
         ),
     ];
-    if has_peek {
+    if win_count < total_columns {
         header_spans.push(Span::styled(
-            "  \u{2194} more columns off-screen",
+            format!(
+                "  \u{2194} panels {}\u{2013}{} of {}",
+                win_start + 1,
+                win_start + win_count,
+                total_columns
+            ),
             Style::default().fg(app.config.colors.text_muted),
         ));
     }
     if app.due_today_only {
-        let due_count: usize = (0..app.column_count())
+        let due_count: usize = (0..total_columns)
             .map(|i| app.tasks_in_column(i).len())
             .sum();
         header_spans.push(Span::styled(
@@ -61,7 +65,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if !app.search_query.value.is_empty() {
-        let match_count: usize = (0..app.column_count())
+        let match_count: usize = (0..total_columns)
             .map(|i| app.tasks_in_column(i).len())
             .sum();
         let done_note = if app.search_include_done {
@@ -123,158 +127,57 @@ pub fn render(f: &mut Frame, app: &App) {
     f.render_widget(footer, chunks[2]);
 }
 
-use crate::app::InputMode;
+// ---------------- Column windowing (config.board.visible_panels) ----------------
 
-// ---------------- Column collapsing (config.board.hide_panel) ----------------
-
-/// How a Kanban column should render given `config.board.hide_panel`.
-/// The board splits into two groups at that status: whichever group the
-/// cursor isn't currently in collapses into a single peek slot, so the
-/// board's total visible width stays constant regardless of which side
-/// is expanded.
-pub(crate) enum ColumnSlot {
-    Full(usize),
-    /// Collapsed group — carries every column index folded into it, so
-    /// the peek can show a per-status task count for each hidden column.
-    Peek(Vec<usize>),
-}
-
-const PEEK_WIDTH: u16 = 11;
-
-/// Splits `app.config.task_statuses` at `hide_panel` into group A (before
-/// it) and group B (it, and everything after). Whichever group doesn't
-/// contain `selected_column` collapses to one `Peek` slot; the other
-/// renders each of its columns `Full`. Returns all-`Full` if
-/// `hide_panel` is unset, unrecognized, or names the very first column
-/// (nothing to split into two non-empty groups).
-pub(crate) fn compute_column_slots(app: &App, selected_column: usize) -> Vec<ColumnSlot> {
-    let column_count = app.column_count();
-    let hide_index = app
+/// How many columns to show (`start_index..start_index+count`), given
+/// `config.board.visible_panels` and which column is currently
+/// selected. `count` is clamped to the total number of configured
+/// statuses (an unset or zero `visible_panels` means "show all of
+/// them", so `count == total` and no windowing happens). The window is
+/// centered on `selected_column` and then clamped to stay in bounds, so
+/// it re-slides automatically as the cursor moves — no persistent
+/// scroll state needed.
+pub(crate) fn compute_window(app: &App, selected_column: usize) -> (usize, usize) {
+    let total = app.column_count().max(1);
+    let count = app
         .config
         .board
-        .hide_panel
-        .as_deref()
-        .and_then(|s| app.config.task_statuses.iter().position(|c| c.id == s));
+        .visible_panels
+        .filter(|v| *v > 0)
+        .unwrap_or(total)
+        .clamp(1, total);
 
-    match hide_index {
-        None => (0..column_count).map(ColumnSlot::Full).collect(),
-        Some(h) if h == 0 || h >= column_count => {
-            (0..column_count).map(ColumnSlot::Full).collect()
-        }
-        Some(h) => {
-            let group_a: Vec<usize> = (0..h).collect();
-            let group_b: Vec<usize> = (h..column_count).collect();
-            if selected_column < h {
-                let mut slots: Vec<ColumnSlot> =
-                    group_a.into_iter().map(ColumnSlot::Full).collect();
-                slots.push(ColumnSlot::Peek(group_b));
-                slots
-            } else {
-                let mut slots = vec![ColumnSlot::Peek(group_a)];
-                slots.extend(group_b.into_iter().map(ColumnSlot::Full));
-                slots
-            }
-        }
+    if count >= total {
+        return (0, total);
     }
+
+    let half = count / 2;
+    let mut start = selected_column.saturating_sub(half);
+    if start + count > total {
+        start = total - count;
+    }
+    (start, count)
 }
 
-/// Lays out `slots` left to right: `Peek` slots get a fixed narrow
-/// width, `Full` slots evenly split whatever's left.
-pub(crate) fn layout_column_slots(area: Rect, slots: &[ColumnSlot]) -> Vec<Rect> {
-    let full_count = slots
-        .iter()
-        .filter(|s| matches!(s, ColumnSlot::Full(_)))
-        .count()
-        .max(1) as u16;
-    let constraints: Vec<Constraint> = slots
-        .iter()
-        .map(|slot| match slot {
-            ColumnSlot::Peek(_) => Constraint::Length(PEEK_WIDTH.min(area.width)),
-            ColumnSlot::Full(_) => Constraint::Percentage(100 / full_count),
-        })
-        .collect();
+/// Splits `area` into `count` equal-width columns.
+pub(crate) fn layout_window(area: Rect, count: usize) -> Vec<Rect> {
+    let count = count.max(1) as u16;
     Layout::default()
         .direction(Direction::Horizontal)
-        .constraints(constraints)
+        .constraints(vec![Constraint::Percentage(100 / count); count as usize])
         .split(area)
         .iter()
         .copied()
         .collect()
 }
 
-/// A collapsed group's placeholder: an arrow pointing toward it (left if
-/// it sits to the left of the expanded columns, right otherwise), plus
-/// one line per hidden status showing its abbreviated label and task
-/// count. `count_fn` is injected so this works for both the per-project
-/// board (`tasks_in_column`) and the unified board (`all_tasks_in_column`).
-pub(crate) fn render_peek_column(
-    f: &mut Frame,
-    area: Rect,
-    app: &App,
-    indices: &[usize],
-    arrow: &str,
-    count_fn: impl Fn(usize) -> usize,
-) {
-    let Some(&first_idx) = indices.first() else {
-        return;
-    };
-    let first_status = app.status_id(first_idx).to_string();
-    let accent = app.config.colors.task_status(&first_status);
-
-    let block = Block::default()
-        .border_type(BorderType::Rounded)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(accent));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-
-    let mut lines = vec![Line::from(Span::styled(
-        arrow.to_string(),
-        Style::default().fg(accent).add_modifier(Modifier::BOLD),
-    ))];
-
-    for &idx in indices {
-        if lines.len() as u16 >= inner.height {
-            break;
-        }
-        let status = app.status_id(idx).to_string();
-        let status_accent = app.config.colors.task_status(&status);
-        let count = count_fn(idx);
-        let suffix = format!(" ({count})");
-        let label_budget = (inner.width as usize).saturating_sub(suffix.len());
-        let label: String = task_status_label(&app.config, &status)
-            .chars()
-            .take(label_budget)
-            .collect();
-        lines.push(Line::from(Span::styled(
-            format!("{label}{suffix}"),
-            Style::default().fg(status_accent),
-        )));
-    }
-
-    f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
-}
-
 fn render_board(f: &mut Frame, area: Rect, app: &App) {
-    let slots = compute_column_slots(app, app.selected_column);
-    let rects = layout_column_slots(area, &slots);
+    let (start, count) = compute_window(app, app.selected_column);
+    let rects = layout_window(area, count);
 
-    for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
-        match slot {
-            ColumnSlot::Full(col_idx) => {
-                render_column(f, *rect, app, *col_idx, app.status_id(*col_idx));
-            }
-            ColumnSlot::Peek(indices) => {
-                let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
-                render_peek_column(f, *rect, app, indices, arrow, |idx| {
-                    app.tasks_in_column(idx).len()
-                });
-            }
-        }
+    for (offset, rect) in rects.iter().enumerate() {
+        let col_idx = start + offset;
+        render_column(f, *rect, app, col_idx, app.status_id(col_idx));
     }
 }
 

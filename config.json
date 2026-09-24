@@ -14,7 +14,6 @@
     },
     "task_status": {
       "idea": "#B496FF",
-      "bug": "#FF5C5C",
       "todo": "#94A3B8",
       "in_progress": "#60A5FA",
       "in_review": "#F0B43C",
@@ -34,7 +33,6 @@
     { "id": "idea", "label": "IDEA" },
     { "id": "todo", "label": "TO DO" },
     { "id": "in_progress", "label": "IN PROGRESS" },
-    { "id": "bug", "label": "BUG" },
     { "id": "in_review", "label": "IN REVIEW" },
     { "id": "done", "label": "DONE" }
   ],
@@ -54,7 +52,7 @@
     "description_max_chars": 60
   },
   "board": {
-    "hide_panel": "in_review"
+    "visible_panels": 3
   },
   "keybindings": {
     "quit": ["q"],

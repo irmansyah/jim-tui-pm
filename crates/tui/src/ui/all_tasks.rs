@@ -11,8 +11,7 @@ use ratatui::{
 use crate::app::{App, InputMode};
 use crate::keymap::Action;
 use crate::ui::tasks::{
-    card_height, compute_column_slots, cursor_line, layout_column_slots, render_peek_column,
-    render_task_card, ColumnSlot,
+    card_height, compute_window, cursor_line, layout_window, render_task_card,
 };
 use crate::ui::theme::task_status_label;
 
@@ -23,9 +22,8 @@ pub fn render(f: &mut Frame, app: &App) {
         .constraints([Constraint::Length(1), Constraint::Min(3), Constraint::Length(2)])
         .split(size);
 
-    let has_peek = compute_column_slots(app, app.all_selected_column)
-        .iter()
-        .any(|s| matches!(s, ColumnSlot::Peek(_)));
+    let (win_start, win_count) = compute_window(app, app.all_selected_column);
+    let total_columns = app.column_count();
 
     let mut header_spans = vec![
         Span::styled(
@@ -39,14 +37,19 @@ pub fn render(f: &mut Frame, app: &App) {
             Style::default().fg(app.config.colors.text_muted),
         ),
     ];
-    if has_peek {
+    if win_count < total_columns {
         header_spans.push(Span::styled(
-            "  \u{2194} more columns off-screen",
+            format!(
+                "  \u{2194} panels {}\u{2013}{} of {}",
+                win_start + 1,
+                win_start + win_count,
+                total_columns
+            ),
             Style::default().fg(app.config.colors.text_muted),
         ));
     }
     if !app.search_query.value.is_empty() {
-        let match_count: usize = (0..app.column_count())
+        let match_count: usize = (0..total_columns)
             .map(|i| app.all_tasks_in_column(i).len())
             .sum();
         let done_note = if app.search_include_done {
@@ -65,7 +68,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ));
     }
     if app.due_today_only {
-        let due_count: usize = (0..app.column_count())
+        let due_count: usize = (0..total_columns)
             .map(|i| app.all_tasks_in_column(i).len())
             .sum();
         header_spans.push(Span::styled(
@@ -119,21 +122,12 @@ pub fn render(f: &mut Frame, app: &App) {
 }
 
 fn render_board(f: &mut Frame, area: Rect, app: &App) {
-    let slots = compute_column_slots(app, app.all_selected_column);
-    let rects = layout_column_slots(area, &slots);
+    let (start, count) = compute_window(app, app.all_selected_column);
+    let rects = layout_window(area, count);
 
-    for (i, (rect, slot)) in rects.iter().zip(slots.iter()).enumerate() {
-        match slot {
-            ColumnSlot::Full(col_idx) => {
-                render_column(f, *rect, app, *col_idx, app.status_id(*col_idx));
-            }
-            ColumnSlot::Peek(indices) => {
-                let arrow = if i == 0 { "\u{25c0}" } else { "\u{25b6}" };
-                render_peek_column(f, *rect, app, indices, arrow, |idx| {
-                    app.all_tasks_in_column(idx).len()
-                });
-            }
-        }
+    for (offset, rect) in rects.iter().enumerate() {
+        let col_idx = start + offset;
+        render_column(f, *rect, app, col_idx, app.status_id(col_idx));
     }
 }
 

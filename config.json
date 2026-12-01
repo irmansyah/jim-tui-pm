@@ -30,11 +30,11 @@
     "time_left_danger": "#FF3B6B"
   },
   "task_statuses": [
-    { "id": "idea", "label": "IDEA" },
+    { "id": "idea", "label": "IDEA", "hidden": true },
     { "id": "todo", "label": "TO DO" },
     { "id": "in_progress", "label": "IN PROGRESS" },
     { "id": "in_review", "label": "IN REVIEW" },
-    { "id": "done", "label": "DONE" }
+    { "id": "done", "label": "DONE", "hidden": true }
   ],
   "project_card": {
     "show_status_badge": true,
@@ -60,6 +60,7 @@
     "move_down": ["down", "j"],
     "move_left": ["left", "h"],
     "move_right": ["right", "l"],
+    "toggle_hidden": ["H"],
     "confirm": ["enter", "tab"],
     "regress": ["backtab"],
     "new": ["a"],

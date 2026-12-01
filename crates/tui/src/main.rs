@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use crossterm::{
+    cursor::SetCursorStyle,
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -39,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture, SetCursorStyle::SteadyBar)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -49,7 +50,8 @@ async fn main() -> anyhow::Result<()> {
     execute!(
         terminal.backend_mut(),
         LeaveAlternateScreen,
-        DisableMouseCapture
+        DisableMouseCapture,
+        SetCursorStyle::DefaultUserShape
     )?;
     terminal.show_cursor()?;
 
@@ -211,6 +213,10 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
         app.toggle_due_today();
         return;
     }
+    if km.matches(Action::ToggleHiddenColumns, key) {
+        app.toggle_hidden_columns();
+        return;
+    }
     if km.matches(Action::Back, key) {
         app.screen = Screen::Projects;
         return;
@@ -302,6 +308,10 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
     }
     if km.matches(Action::ToggleDueToday, key) {
         app.toggle_due_today();
+        return;
+    }
+    if km.matches(Action::ToggleHiddenColumns, key) {
+        app.toggle_hidden_columns();
         return;
     }
     if km.matches(Action::Back, key) {
@@ -680,8 +690,13 @@ async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
 
 async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
+    if km.matches(Action::CopyTitle, key) {
+        app.copy_viewing_task_title();
+        return;
+    }
     if km.matches(Action::Back, key) || key == KeyCode::Enter {
         app.viewing_task = None;
+        app.detail_notice = None;
         app.input_mode = InputMode::Normal;
     }
 }

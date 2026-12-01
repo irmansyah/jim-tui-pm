@@ -17,9 +17,12 @@ use crate::datetime::{format_dt, format_opt_dt};
 use crate::{app::{App, PendingDelete, PriorityChoice, TaskDateField, TaskFormField}};
 use crate::calendar::month_grid;
 use crate::text_input::TextInput;
-use crate::ui::tasks::cursor_line;
 use crate::ui::theme::{priority_label, task_status_label};
 use crate::keymap::Action;
+
+/// Columns of left padding for form values, so they line up under the
+/// label text (which is preceded by a 2-column focus marker).
+const FORM_INDENT: u16 = 2;
 
 /// A rect centered within `area`, sized as a percentage of its width and
 /// height. Standard ratatui popup-centering pattern.
@@ -41,6 +44,50 @@ fn centered_rect(area: Rect, width_pct: u16, height_pct: u16) -> Rect {
             Constraint::Percentage((100 - width_pct) / 2),
         ])
         .split(vertical[1])[1]
+}
+
+/// Number of rows `text` occupies when greedily word-wrapped to `width`
+/// columns (matches `Wrap { trim: true }` closely enough for layout
+/// purposes). Honors explicit newlines and hard-breaks words longer than
+/// the width. Always returns at least 1.
+fn wrapped_height(text: &str, width: u16) -> u16 {
+    let width = width.max(1) as usize;
+    let mut total: usize = 0;
+
+    for raw_line in text.split('\n') {
+        let mut rows: usize = 1;
+        let mut col: usize = 0;
+        for word in raw_line.split_whitespace() {
+            let mut len = word.chars().count();
+            if col == 0 {
+                // start of a row
+            } else if col + 1 + len <= width {
+                col += 1; // the space
+            } else {
+                rows += 1;
+                col = 0;
+            }
+            // Hard-break words longer than a full row.
+            while len > width {
+                rows += 1;
+                len -= width;
+            }
+            col += len;
+        }
+        total += rows;
+    }
+
+    total.max(1).min(u16::MAX as usize) as u16
+}
+
+/// Places the real terminal cursor at (x, y). The terminal's cursor
+/// style (set to a bar in `main.rs`) then draws the thin caret.
+///
+/// ratatui 0.28 exposes this as `Frame::set_cursor`; on newer versions
+/// replace the body with `f.set_cursor_position((x, y))`.
+#[allow(deprecated)]
+fn place_cursor(f: &mut Frame, x: u16, y: u16) {
+    f.set_cursor(x, y);
 }
 
 const DANGER: Color = Color::Rgb(240, 90, 90);
@@ -112,12 +159,15 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
     let accent = app.config.colors.priority(&task.priority);
     let project_name = app.project_name(task.project_id);
 
+    // The task title lives inside the modal body (below the top border)
+    // so it can wrap across multiple lines; the border only carries a
+    // short static label.
     let block = Block::default()
         .border_type(BorderType::Double)
         .borders(Borders::ALL)
         .border_style(Style::default().fg(accent).add_modifier(Modifier::BOLD))
         .title(Span::styled(
-            format!(" {} ", task.title),
+            " Task ",
             Style::default()
                 .fg(app.config.colors.text_primary)
                 .add_modifier(Modifier::BOLD),
@@ -125,7 +175,47 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
     let inner = block.inner(area);
     f.render_widget(block, area);
 
+    // Horizontal padding so text doesn't touch the border.
+    let inner = Rect {
+        x: inner.x.saturating_add(1),
+        y: inner.y,
+        width: inner.width.saturating_sub(2),
+        height: inner.height,
+    };
+
+    // Title height: wrapped rows, capped so the details always stay
+    // visible (at most half of the modal's inner height).
+    let max_title_h = (inner.height / 2).max(1);
+    let title_h = wrapped_height(&task.title, inner.width).min(max_title_h);
+
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(title_h), // title (wrapped)
+            Constraint::Length(1),       // separator
+            Constraint::Min(1),          // details
+        ])
+        .split(inner);
+
+    let title_para = Paragraph::new(Line::from(Span::styled(
+        task.title.clone(),
+        Style::default()
+            .fg(app.config.colors.text_primary)
+            .add_modifier(Modifier::BOLD),
+    )))
+    .wrap(Wrap { trim: true });
+    f.render_widget(title_para, sections[0]);
+
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "\u{2500}".repeat(sections[1].width as usize),
+            Style::default().fg(accent),
+        ))),
+        sections[1],
+    );
+
     let muted = Style::default().fg(app.config.colors.text_muted);
+    let km = &app.config.keymap;
 
     let mut lines = vec![
         Line::from(vec![
@@ -179,13 +269,22 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
         Line::from(vec![Span::styled("ID:          ", muted), Span::raw(task.id.to_string())]),
     ];
     lines.push(Line::from(""));
+    if let Some(notice) = &app.detail_notice {
+        lines.push(Line::from(Span::styled(
+            notice.clone(),
+            Style::default().fg(accent).add_modifier(Modifier::BOLD),
+        )));
+    }
     lines.push(Line::from(Span::styled(
-        "Esc/Backspace/Enter to close",
+        format!(
+            "{} copy title   Esc/Backspace/Enter close",
+            km.hint(Action::CopyTitle)
+        ),
         muted,
     )));
 
     let para = Paragraph::new(lines).wrap(Wrap { trim: true });
-    f.render_widget(para, inner);
+    f.render_widget(para, sections[2]);
 }
 
 /// Single-screen task form — every field visible and editable at once,
@@ -316,20 +415,50 @@ fn render_form_label(f: &mut Frame, area: Rect, app: &App, label: &str, focused:
     );
 }
 
+/// Renders a (possibly multi-row) text field. The text is hard-wrapped
+/// by `TextInput::wrap` so the real terminal cursor can be placed at the
+/// exact cell; when focused and the text is taller than `area`, the view
+/// scrolls so the cursor row stays visible.
 fn render_form_text(f: &mut Frame, area: Rect, app: &App, input: &TextInput, focused: bool) {
+    if area.width <= FORM_INDENT || area.height == 0 {
+        return;
+    }
     let primary = Style::default().fg(app.config.colors.text_primary);
-    let line = if focused {
-        cursor_line(&input.value, input.cursor, primary)
+    let muted = Style::default().fg(app.config.colors.text_muted);
+    let indent = " ".repeat(FORM_INDENT as usize);
+
+    if !focused && input.value.is_empty() {
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(format!("{indent}(empty)"), muted))),
+            area,
+        );
+        return;
+    }
+
+    let wrapped = input.wrap((area.width - FORM_INDENT) as usize);
+    let height = area.height as usize;
+    let first = if focused {
+        (wrapped.cursor_row + 1).saturating_sub(height)
     } else {
-        let text = if input.value.is_empty() {
-            "(empty)".to_string()
-        } else {
-            input.value.clone()
-        };
-        Line::from(Span::styled(format!("  {text}"), primary))
+        0
     };
-    let para = Paragraph::new(line).wrap(Wrap { trim: false });
-    f.render_widget(para, area);
+
+    let lines: Vec<Line> = wrapped
+        .rows
+        .iter()
+        .skip(first)
+        .take(height)
+        .map(|r| Line::from(Span::styled(format!("{indent}{r}"), primary)))
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+
+    if focused {
+        place_cursor(
+            f,
+            area.x + FORM_INDENT + wrapped.cursor_col as u16,
+            area.y + (wrapped.cursor_row - first) as u16,
+        );
+    }
 }
 
 fn render_priority_row(f: &mut Frame, area: Rect, app: &App) {
@@ -361,18 +490,24 @@ fn render_time_limit_row(f: &mut Frame, area: Rect, app: &App) {
     let primary = Style::default().fg(app.config.colors.text_primary);
     let muted = Style::default().fg(app.config.colors.text_muted);
     let focused = app.task_form_field == TaskFormField::TimeLimit;
+    let indent = " ".repeat(FORM_INDENT as usize);
 
-    let mut spans = if focused {
-        cursor_line(&input.value, input.cursor, primary).spans
-    } else if input.value.is_empty() {
-        vec![Span::styled("not set", muted)]
+    let mut spans = vec![Span::raw(indent)];
+    if input.value.is_empty() {
+        spans.push(Span::styled("not set", muted));
     } else {
-        vec![Span::styled(input.value.clone(), primary)]
-    };
-    if !input.value.is_empty() {
+        spans.push(Span::styled(input.value.clone(), primary));
         spans.push(Span::styled(" hour(s)", muted));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+
+    if focused {
+        place_cursor(
+            f,
+            area.x + FORM_INDENT + input.cursor_display_col() as u16,
+            area.y,
+        );
+    }
 }
 
 fn render_date_row(
@@ -714,6 +849,7 @@ pub fn render_help(f: &mut Frame, app: &App) {
         fixed("Tab", "Toggle include/exclude \"done\""),
         Line::from(""),
         Line::from(Span::styled("TASK DETAIL POPUP", heading)),
+        fixed(&km.hint(Action::CopyTitle), "Copy title to clipboard"),
         fixed("Esc / Backspace / Enter", "Close"),
     ];
 

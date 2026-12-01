@@ -10,11 +10,22 @@
 //! multi-byte input like "café" or an emoji) and supports inserting,
 //! deleting, and moving in either direction.
 
+use unicode_width::UnicodeWidthChar;
+
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct TextInput {
     pub value: String,
     /// Cursor position, as a **char index** (0..=value.chars().count()).
     pub cursor: usize,
+}
+
+/// The input hard-wrapped to a fixed column width, plus where the cursor
+/// lands inside the wrapped rows. Used so the UI can render the text and
+/// then place the *real* terminal cursor (a thin bar) at the right cell.
+pub struct WrappedInput {
+    pub rows: Vec<String>,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
 }
 
 impl TextInput {
@@ -27,7 +38,12 @@ impl TextInput {
     }
 
     /// Inserts `c` at the cursor and advances the cursor past it.
+    /// Control characters (BEL, ESC, etc.) are ignored so they can never
+    /// end up in the buffer and later be written to the terminal.
     pub fn insert(&mut self, c: char) {
+        if c.is_control() {
+            return;
+        }
         let byte_idx = self.byte_index(self.cursor);
         self.value.insert(byte_idx, c);
         self.cursor += 1;
@@ -79,6 +95,59 @@ impl TextInput {
     pub fn clear(&mut self) {
         self.value.clear();
         self.cursor = 0;
+    }
+
+    /// Terminal columns occupied by the text before the cursor. For
+    /// single-line fields (search box, time limit) this is the cursor's
+    /// x offset from the start of the text.
+    pub fn cursor_display_col(&self) -> usize {
+        self.value
+            .chars()
+            .take(self.cursor)
+            .map(|c| c.width().unwrap_or(0))
+            .sum()
+    }
+
+    /// Hard-wraps the value to `width` columns (breaking at the column
+    /// limit, not at word boundaries) and reports the cursor's
+    /// (row, col) within the wrapped rows. Always returns at least one
+    /// row. Because the wrapping is done here rather than by ratatui's
+    /// `Wrap`, the cursor position is exact.
+    pub fn wrap(&self, width: usize) -> WrappedInput {
+        let width = width.max(1);
+        let mut rows = vec![String::new()];
+        let mut col = 0usize;
+        let mut cursor_pos = (0usize, 0usize);
+        let mut cursor_set = false;
+
+        for (i, c) in self.value.chars().enumerate() {
+            let w = c.width().unwrap_or(0);
+            if col > 0 && col + w > width {
+                rows.push(String::new());
+                col = 0;
+            }
+            if i == self.cursor {
+                cursor_pos = (rows.len() - 1, col);
+                cursor_set = true;
+            }
+            rows.last_mut().unwrap().push(c);
+            col += w;
+        }
+
+        if !cursor_set {
+            // Cursor sits after the last character.
+            if col >= width {
+                rows.push(String::new());
+                col = 0;
+            }
+            cursor_pos = (rows.len() - 1, col);
+        }
+
+        WrappedInput {
+            rows,
+            cursor_row: cursor_pos.0,
+            cursor_col: cursor_pos.1,
+        }
     }
 
     /// Char index -> byte index, for use with `String`'s byte-offset
@@ -173,5 +242,40 @@ mod tests {
         ti.move_end();
         ti.insert('!');
         assert_eq!(ti.value, "🎉caf!");
+    }
+
+    #[test]
+    fn control_chars_are_ignored() {
+        let mut ti = TextInput::default();
+        ti.insert('\u{7}'); // BEL
+        ti.insert('\u{1b}'); // ESC
+        ti.insert('a');
+        assert_eq!(ti.value, "a");
+        assert_eq!(ti.cursor, 1);
+    }
+
+    #[test]
+    fn wrap_places_cursor() {
+        let ti = TextInput::from_string("abcdef");
+        let w = ti.wrap(4);
+        assert_eq!(w.rows, vec!["abcd".to_string(), "ef".to_string()]);
+        assert_eq!((w.cursor_row, w.cursor_col), (1, 2));
+
+        let mut ti = TextInput::from_string("abcd");
+        // cursor at end of an exactly-full row moves to the next row
+        let w = ti.wrap(4);
+        assert_eq!((w.cursor_row, w.cursor_col), (1, 0));
+
+        ti.move_home();
+        let w = ti.wrap(4);
+        assert_eq!((w.cursor_row, w.cursor_col), (0, 0));
+    }
+
+    #[test]
+    fn cursor_display_col_counts_width() {
+        let mut ti = TextInput::from_string("ab");
+        assert_eq!(ti.cursor_display_col(), 2);
+        ti.move_left();
+        assert_eq!(ti.cursor_display_col(), 1);
     }
 }

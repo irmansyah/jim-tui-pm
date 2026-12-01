@@ -6,6 +6,7 @@ use ratatui::{
     widgets::{block::Title, Block, BorderType, Borders, Paragraph},
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::datetime::format_dt;
 use crate::app::{App, InputMode};
@@ -51,7 +52,9 @@ pub fn render(f: &mut Frame, app: &App) {
             } else {
                 "New project name"
             };
-            format!(" {label} \u{25b8} {}", input_display(&app.new_project_form.name))
+            let prefix = format!(" {label} \u{25b8} ");
+            place_input_cursor(f, chunks[2], &prefix, &app.new_project_form.name);
+            format!("{prefix}{}", app.new_project_form.name.value)
         }
         InputMode::NewProjectDescription => {
             let label = if app.editing_project_id.is_some() {
@@ -59,10 +62,9 @@ pub fn render(f: &mut Frame, app: &App) {
             } else {
                 "Description"
             };
-            format!(
-                " {label} (Enter saves, Esc cancels) \u{25b8} {}",
-                input_display(&app.new_project_form.description)
-            )
+            let prefix = format!(" {label} (Enter saves, Esc cancels) \u{25b8} ");
+            place_input_cursor(f, chunks[2], &prefix, &app.new_project_form.description);
+            format!("{prefix}{}", app.new_project_form.description.value)
         }
         _ => app.status_message.clone().unwrap_or_else(|| {
             format!(
@@ -88,14 +90,14 @@ pub fn render(f: &mut Frame, app: &App) {
     f.render_widget(footer, chunks[2]);
 }
 
-/// Renders a text field's value with a `█` cursor character inserted at
-/// its actual position, rather than always appended at the end — so
-/// Left/Right movement is visible in the footer's single-line inputs.
-fn input_display(input: &TextInput) -> String {
-    let mut chars: Vec<char> = input.value.chars().collect();
-    let pos = input.cursor.min(chars.len());
-    chars.insert(pos, '\u{2588}');
-    chars.into_iter().collect()
+/// Puts the real terminal cursor inside a single-line footer input.
+/// `prefix` is the label text drawn before the value.
+fn place_input_cursor(f: &mut Frame, area: Rect, prefix: &str, input: &TextInput) {
+    let x = area.x + (prefix.width() + input.cursor_display_col()) as u16;
+    if x < area.x + area.width {
+        #[allow(deprecated)]
+        f.set_cursor(x, area.y);
+    }
 }
 
 /// Card height adapts to which fields the config turns on: 2 border

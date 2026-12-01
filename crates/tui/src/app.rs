@@ -273,8 +273,11 @@ pub struct App {
     /// it's showing, which is fine since nothing else can mutate state
     /// while the modal has input focus.
     pub viewing_task: Option<TaskView>,
+    pub detail_notice: Option<String>,
+
 
     pub status_message: Option<String>,
+    pub show_hidden_columns: bool,
     pub should_quit: bool,
 }
 
@@ -310,7 +313,9 @@ impl App {
             due_today_only: false,
             pending_delete: None,
             viewing_task: None,
+            detail_notice: None,
             status_message: None,
+            show_hidden_columns: false,
             should_quit: false,
         }
     }
@@ -372,14 +377,57 @@ impl App {
 
     // ---------------- Task status columns (config-driven) ----------------
 
-    /// Number of Kanban columns, driven by `config.task_statuses`.
-    pub fn column_count(&self) -> usize {
-        self.config.task_statuses.len()
+    /// Indices into `config.task_statuses` of the columns currently shown.
+    /// If every status is hidden, show them all rather than an empty board.
+    pub fn visible_status_indices(&self) -> Vec<usize> {
+        let visible: Vec<usize> = self
+            .config
+            .task_statuses
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| self.show_hidden_columns || !s.hidden)
+            .map(|(i, _)| i)
+            .collect();
+        if visible.is_empty() {
+            (0..self.config.task_statuses.len()).collect()
+        } else {
+            visible
+        }
     }
 
-    /// The status id backing a given column index.
+    /// Number of Kanban columns currently shown.
+    pub fn column_count(&self) -> usize {
+        self.visible_status_indices().len()
+    }
+
+    /// The status id backing a given *visible* column index.
     pub fn status_id(&self, column: usize) -> &str {
-        self.config.task_statuses[column].id.as_str()
+        let idx = self.visible_status_indices()[column];
+        self.config.task_statuses[idx].id.as_str()
+    }
+
+    pub fn hidden_column_count(&self) -> usize {
+        self.config.task_statuses.iter().filter(|s| s.hidden).count()
+    }
+
+    fn column_for_status(&self, id: &str) -> usize {
+        (0..self.column_count())
+            .find(|&c| self.status_id(c) == id)
+            .unwrap_or(0)
+    }
+
+    /// Shows/hides the columns marked `hidden` in config. Keeps the cursor
+    /// on the same status where possible.
+    pub fn toggle_hidden_columns(&mut self) {
+        let board_status = self.status_id(self.selected_column).to_string();
+        let all_status = self.status_id(self.all_selected_column).to_string();
+
+        self.show_hidden_columns = !self.show_hidden_columns;
+
+        self.selected_column = self.column_for_status(&board_status);
+        self.all_selected_column = self.column_for_status(&all_status);
+        self.clamp_task_selection();
+        self.clamp_all_task_selection();
     }
 
     /// The status that comes after `current` in the configured column
@@ -747,6 +795,17 @@ impl App {
             return;
         }
         self.selected_row = (self.selected_row + 1) % len;
+    }
+
+    pub fn copy_viewing_task_title(&mut self) {
+        let Some(task) = &self.viewing_task else { return };
+        let title = task.title.clone();
+        self.detail_notice = Some(
+            match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(title)) {
+                Ok(()) => "Title copied to clipboard".to_string(),
+                Err(e) => format!("Copy failed: {e}"),
+            },
+        );
     }
 
     // ---------------- Unified "all projects" board ----------------

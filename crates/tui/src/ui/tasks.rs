@@ -83,36 +83,44 @@ pub fn render(f: &mut Frame, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+
+    let hidden = app.hidden_column_count();
+    if hidden > 0 {
+        let text = if app.show_hidden_columns {
+            "  showing hidden columns".to_string()
+        } else {
+            format!(
+                "  {hidden} hidden ({} to show)",
+                app.config.keymap.hint(Action::ToggleHiddenColumns)
+            )
+        };
+        header_spans.push(Span::styled(
+            text,
+            Style::default().fg(app.config.colors.text_muted),
+        ));
+    }
+
     let header = Paragraph::new(Line::from(header_spans));
     f.render_widget(header, chunks[0]);
 
     render_board(f, chunks[1], app);
 
     let footer: Paragraph = if app.input_mode == InputMode::TaskSearch {
-        let mut spans = vec![Span::styled(
-            " Search: ".to_string(),
-            Style::default()
-                .fg(app.config.colors.text_primary)
-                .add_modifier(Modifier::BOLD),
-        )];
-        spans.extend(
-            cursor_line(
-                &app.search_query.value,
-                app.search_query.cursor,
-                Style::default().fg(app.config.colors.text_primary),
-            )
-            .spans,
-        );
+        let primary = Style::default().fg(app.config.colors.text_primary);
+        let muted = Style::default().fg(app.config.colors.text_muted);
         let done_hint = if app.search_include_done {
             "Tab: exclude done"
         } else {
             "Tab: include done"
         };
-        spans.push(Span::styled(
-            format!("   {done_hint}   Enter apply, Esc clear"),
-            Style::default().fg(app.config.colors.text_muted),
-        ));
-        Paragraph::new(Line::from(spans))
+        let col = app.search_query.cursor_display_col() as u16;
+        #[allow(deprecated)]
+        f.set_cursor(chunks[2].x + 9 + col, chunks[2].y); // 9 = width of " Search: "
+        Paragraph::new(Line::from(vec![
+            Span::styled(" Search: ", primary.add_modifier(Modifier::BOLD)),
+            Span::styled(app.search_query.value.clone(), primary),
+            Span::styled(format!("   {done_hint}   Enter apply, Esc clear"), muted),
+        ]))
     } else {
         let footer_text = app.status_message.clone().unwrap_or_else(|| {
             format!(

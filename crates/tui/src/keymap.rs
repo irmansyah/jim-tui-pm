@@ -22,6 +22,7 @@ pub enum Action {
     MoveDown,
     MoveLeft,
     MoveRight,
+    CopyTitle,
     Confirm,
     Regress,
     New,
@@ -38,6 +39,7 @@ pub enum Action {
     PickTask,
     Search,
     ToggleDueToday,
+    ToggleHiddenColumns,
     Help,
 }
 
@@ -94,6 +96,7 @@ impl Default for Keymap {
         bindings.insert(Action::MoveDown, vec![KeyCode::Down, KeyCode::Char('j')]);
         bindings.insert(Action::MoveLeft, vec![KeyCode::Left, KeyCode::Char('h')]);
         bindings.insert(Action::MoveRight, vec![KeyCode::Right, KeyCode::Char('l')]);
+        bindings.insert(Action::CopyTitle, vec![KeyCode::Char('y')]);
         bindings.insert(Action::Confirm, vec![KeyCode::Enter, KeyCode::Tab, KeyCode::Char(' ')]);
         bindings.insert(Action::Regress, vec![KeyCode::BackTab]);
         bindings.insert(Action::New, vec![KeyCode::Char('n')]);
@@ -110,6 +113,7 @@ impl Default for Keymap {
         bindings.insert(Action::PickTask, vec![KeyCode::Char('p')]);
         bindings.insert(Action::Search, vec![KeyCode::Char('/')]);
         bindings.insert(Action::ToggleDueToday, vec![KeyCode::Char('T')]);
+        bindings.insert(Action::ToggleHiddenColumns, vec![KeyCode::Char('H')]);
         bindings.insert(Action::Help, vec![KeyCode::Char('?')]);
         Self { bindings }
     }
@@ -159,6 +163,7 @@ pub struct RawKeymap {
     move_down: Option<Vec<String>>,
     move_left: Option<Vec<String>>,
     move_right: Option<Vec<String>>,
+    copy_title: Option<Vec<String>>,
     confirm: Option<Vec<String>>,
     regress: Option<Vec<String>>,
     new: Option<Vec<String>>,
@@ -175,6 +180,7 @@ pub struct RawKeymap {
     pick_task: Option<Vec<String>>,
     search: Option<Vec<String>>,
     toggle_due_today: Option<Vec<String>>,
+    toggle_hidden: Option<Vec<String>>,
     help: Option<Vec<String>>,
 }
 
@@ -199,6 +205,7 @@ impl Keymap {
         apply(Action::MoveDown, raw.move_down);
         apply(Action::MoveLeft, raw.move_left);
         apply(Action::MoveRight, raw.move_right);
+        apply(Action::CopyTitle, raw.copy_title);
         apply(Action::Confirm, raw.confirm);
         apply(Action::Regress, raw.regress);
         apply(Action::New, raw.new);
@@ -215,6 +222,7 @@ impl Keymap {
         apply(Action::PickTask, raw.pick_task);
         apply(Action::Search, raw.search);
         apply(Action::ToggleDueToday, raw.toggle_due_today);
+        apply(Action::ToggleHiddenColumns, raw.toggle_hidden);
         apply(Action::Help, raw.help);
 
         km

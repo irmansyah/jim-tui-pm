@@ -80,6 +80,10 @@ impl Colors {
 pub struct StatusDef {
     pub id: String,
     pub label: String,
+    /// When true, this status's column is left off the boards until the
+    /// user toggles hidden columns on (see `Action::ToggleHiddenColumns`).
+    /// Tasks in a hidden status still exist; they're just not shown.
+    pub hidden: bool,
 }
 
 /// Which fields show up on each project card, and how they're trimmed.
@@ -123,10 +127,10 @@ impl Default for Config {
             board: BoardLayout::default(),
             keymap: Keymap::default(),
             task_statuses: vec![
-                StatusDef { id: "todo".into(), label: "TO DO".into() },
-                StatusDef { id: "in_progress".into(), label: "IN PROGRESS".into() },
-                StatusDef { id: "in_review".into(), label: "IN REVIEW".into() },
-                StatusDef { id: "done".into(), label: "DONE".into() },
+                StatusDef { id: "todo".into(), label: "TO DO".into(), hidden: false },
+                StatusDef { id: "in_progress".into(), label: "IN PROGRESS".into(), hidden: false },
+                StatusDef { id: "in_review".into(), label: "IN REVIEW".into(), hidden: false },
+                StatusDef { id: "done".into(), label: "DONE".into(), hidden: false },
             ],
         }
     }
@@ -208,7 +212,7 @@ struct RawConfig {
     task_card: RawTaskCard,
     board: RawBoard,
     keybindings: RawKeymap,
-    task_statuses: Vec<RawStatusDef>
+    task_statuses: Vec<RawStatusDef>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -216,6 +220,7 @@ struct RawConfig {
 struct RawStatusDef {
     id: String,
     label: Option<String>,
+    hidden: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -317,14 +322,19 @@ impl Config {
         }
 
         if !raw.task_statuses.is_empty() {
-            let statuses: Vec<StatusDef> = raw.task_statuses
+            let statuses: Vec<StatusDef> = raw
+                .task_statuses
                 .into_iter()
                 .filter(|s| !s.id.trim().is_empty())
                 .map(|s| {
-                    let label = s.label.unwrap_or_else(|| {
-                        s.id.to_uppercase().replace('_', " ")
-                    });
-                    StatusDef { id: s.id, label }
+                    let label = s
+                        .label
+                        .unwrap_or_else(|| s.id.to_uppercase().replace('_', " "));
+                    StatusDef {
+                        id: s.id,
+                        label,
+                        hidden: s.hidden.unwrap_or(false),
+                    }
                 })
                 .collect();
             if !statuses.is_empty() {
@@ -519,5 +529,29 @@ mod tests {
             serde_json::from_str(r#"{"task_card":{"show_time_left_bar":true}}"#).unwrap();
         let cfg = Config::from_raw(raw);
         assert!(cfg.task_card.show_time_left_bar);
+    }
+
+    #[test]
+    fn hidden_status_flag_parses_and_defaults_to_false() {
+        let raw: RawConfig = serde_json::from_str(
+            r#"{"task_statuses":[
+                {"id":"idea","label":"IDEA","hidden":true},
+                {"id":"todo"},
+                {"id":"done","hidden":true}
+            ]}"#,
+        )
+        .unwrap();
+        let cfg = Config::from_raw(raw);
+        assert_eq!(cfg.task_statuses.len(), 3);
+        assert!(cfg.task_statuses[0].hidden);
+        assert!(!cfg.task_statuses[1].hidden); // omitted -> visible
+        assert_eq!(cfg.task_statuses[1].label, "TODO"); // derived label
+        assert!(cfg.task_statuses[2].hidden);
+    }
+
+    #[test]
+    fn default_statuses_are_all_visible() {
+        let cfg = Config::default();
+        assert!(cfg.task_statuses.iter().all(|s| !s.hidden));
     }
 }

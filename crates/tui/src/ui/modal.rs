@@ -277,8 +277,11 @@ pub fn render_task_detail(f: &mut Frame, app: &App) {
     }
     lines.push(Line::from(Span::styled(
         format!(
-            "{} copy title   Esc/Backspace/Enter close",
-            km.hint(Action::CopyTitle)
+            "{} copy title   {} edit   {}/Enter/{} close",
+            km.hint(Action::CopyTitle),
+            km.hint(Action::Edit),
+            km.hint(Action::Back),
+            km.hint(Action::ViewDetail),
         ),
         muted,
     )));
@@ -850,7 +853,8 @@ pub fn render_help(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled("TASK DETAIL POPUP", heading)),
         fixed(&km.hint(Action::CopyTitle), "Copy title to clipboard"),
-        fixed("Esc / Backspace / Enter", "Close"),
+        fixed(&km.hint(Action::Edit), "Edit this task"),
+        fixed(&format!("Esc/Enter/{}", km.hint(Action::ViewDetail)), "Close"),
     ];
 
     f.render_widget(Paragraph::new(left.drain(..).collect::<Vec<_>>()).wrap(Wrap { trim: false }), cols[0]);

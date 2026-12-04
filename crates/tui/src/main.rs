@@ -218,6 +218,12 @@ async fn handle_tasks_normal_key(app: &mut App, key: KeyCode) {
         return;
     }
     if km.matches(Action::Back, key) {
+        // If a search filter is active, Esc clears it first;
+        // a second Esc then leaves the board.
+        if !app.search_query.value.is_empty() {
+            app.clear_search();
+            return;
+        }
         app.screen = Screen::Projects;
         return;
     }
@@ -315,6 +321,12 @@ async fn handle_all_tasks_normal_key(app: &mut App, key: KeyCode) {
         return;
     }
     if km.matches(Action::Back, key) {
+        // If a search filter is active, Esc clears it first;
+        // a second Esc then leaves the board.
+        if !app.search_query.value.is_empty() {
+            app.clear_search();
+            return;
+        }
         app.screen = Screen::Projects;
         return;
     }
@@ -690,11 +702,26 @@ async fn handle_confirm_delete_key(app: &mut App, key: KeyCode) {
 
 async fn handle_task_detail_key(app: &mut App, key: KeyCode) {
     let km = app.config.keymap.clone();
+
     if km.matches(Action::CopyTitle, key) {
         app.copy_viewing_task_title();
         return;
     }
-    if km.matches(Action::Back, key) || key == KeyCode::Enter {
+
+    // Jump straight into the edit form without closing the popup first.
+    if km.matches(Action::Edit, key) {
+        if let Some(task) = app.viewing_task.take() {
+            app.detail_notice = None;
+            app.begin_edit_task(&task); // switches input_mode to TaskForm
+        }
+        return;
+    }
+
+    // `v` toggles: same key that opened the popup closes it.
+    if km.matches(Action::Back, key)
+        || km.matches(Action::ViewDetail, key)
+        || key == KeyCode::Enter
+    {
         app.viewing_task = None;
         app.detail_notice = None;
         app.input_mode = InputMode::Normal;

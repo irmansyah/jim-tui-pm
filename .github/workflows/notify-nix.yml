@@ -1,0 +1,25 @@
+# .github/workflows/notify-nix.yml  (in the jim-tui-pm app repo)
+#
+# After CI passes on main, tell the nix config repo to bump jim-tui-pm-src.
+# Setup: create a fine-grained PAT with "Contents: read and write" on the
+# nix config repo only, and save it here as secret NIX_CONFIG_DISPATCH_TOKEN.
+name: Notify nix config
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+jobs:
+  dispatch:
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger input update
+        env:
+          GH_TOKEN: ${{ secrets.NIX_CONFIG_DISPATCH_TOKEN }}
+        run: >
+          gh api repos/irmansyah/nix-config/dispatches
+          -f event_type=app-updated

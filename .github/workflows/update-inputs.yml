@@ -1,0 +1,63 @@
+# .github/workflows/update-inputs.yml  (in the nix config repo)
+#
+# Bumps flake.lock for jim-tui-pm-src, builds the macOS home config
+# to prove it still works, then opens a PR. Triggered by:
+#   - repository_dispatch from an app repo (see notify-nix.yml there)
+#   - a nightly schedule as a safety net
+#   - manual run
+name: Update jim-tui-pm input
+
+on:
+  repository_dispatch:
+    types: [app-updated]
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  INPUT: jim-tui-pm-src
+
+jobs:
+  update:
+    runs-on: macos-latest   # Apple Silicon, matches aarch64-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update input
+        run: nix flake update "$INPUT"
+
+      - name: Detect change
+        id: diff
+        run: |
+          if git diff --quiet flake.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build home config (verifies the new revisions compile)
+        if: steps.diff.outputs.changed == 'true'
+        run: >
+          nix build '.#homeConfigurations."mane@mane-mac".activationPackage'
+          --no-link --print-build-logs
+
+      - name: Open PR
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: bot/update-jim-tui-pm
+          add-paths: flake.lock
+          commit-message: "flake.lock: update jim-tui-pm-src"
+          title: "flake.lock: update jim-tui-pm-src"
+          body: "Automated bump. The macOS home config built successfully."
+          delete-branch: true

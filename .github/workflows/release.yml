@@ -1,13 +1,8 @@
 # .github/workflows/release.yml
 #
 # Triggers on pushing a tag like `v0.1.0`. Builds pm-tui + mypm for
-# Linux/macOS/Windows, attaches them (as .tar.gz / .zip) to a GitHub
-# Release, and builds+pushes the backend Docker image to GHCR.
-#
-# Setup once: none required for the binary job (uses GITHUB_TOKEN,
-# already available). For the Docker job, GHCR push uses GITHUB_TOKEN
-# too, as long as the repo's Actions settings allow package write
-# access (Settings > Actions > General > Workflow permissions).
+# Linux/macOS/Windows, attaches them to a GitHub Release (with
+# checksums), and builds+pushes the backend Docker image to GHCR.
 
 name: Release
 
@@ -18,11 +13,25 @@ on:
 
 permissions:
   contents: write   # create the GitHub Release + upload assets
-  packages: write    # push to GHCR
+  packages: write   # push to GHCR
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
+  # Gate the release on the same checks CI runs.
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
   build-binaries:
     name: Build (${{ matrix.target }})
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -31,10 +40,14 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive_ext: tar.gz
-          - os: ubuntu-latest
+          # Native arm64 runner: no Docker-based `cross` needed.
+          # Free for public repos only. On a private repo, go back to
+          # ubuntu-latest + `cross` (and make sure reqwest uses rustls).
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             archive_ext: tar.gz
-            cross: true
+          # macos-latest is Apple Silicon; the x86_64 target is a
+          # cross-compile that works out of the box.
           - os: macos-latest
             target: x86_64-apple-darwin
             archive_ext: tar.gz
@@ -53,38 +66,36 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install cross (for aarch64-linux cross-compile)
-        if: matrix.cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
 
-      - name: Build (native)
-        if: ${{ !matrix.cross }}
-        run: cargo build --release --target ${{ matrix.target }} -p tui -p cli
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p tui -p cli
 
-      - name: Build (cross)
-        if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }} -p tui -p cli
-
-      # Verify these binary names match your actual crate output —
-      # README says "binary: pm-tui" and "binary: mypm".
+      # Archive has a top-level folder so extracting doesn't spill files
+      # into the current directory. Name stays versionless to match
+      # Releasing.md's verification step.
       - name: Package (unix)
         if: matrix.archive_ext == 'tar.gz'
         run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/pm-tui dist/
-          cp target/${{ matrix.target }}/release/mypm dist/
-          cp README.md CARRYFORWARD.md dist/ 2>/dev/null || true
-          tar -czf pm-app-${{ matrix.target }}.tar.gz -C dist .
+          NAME=pm-app-${{ matrix.target }}
+          mkdir -p "$NAME"
+          cp target/${{ matrix.target }}/release/pm-tui "$NAME/"
+          cp target/${{ matrix.target }}/release/mypm "$NAME/"
+          cp config.json README.md LICENSE "$NAME/"
+          tar -czf "$NAME.tar.gz" "$NAME"
 
       - name: Package (windows)
         if: matrix.archive_ext == 'zip'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist
-          Copy-Item target/${{ matrix.target }}/release/pm-tui.exe dist/
-          Copy-Item target/${{ matrix.target }}/release/mypm.exe dist/
-          Copy-Item README.md dist/ -ErrorAction SilentlyContinue
-          Compress-Archive -Path dist/* -DestinationPath pm-app-${{ matrix.target }}.zip
+          $name = "pm-app-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path $name | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/pm-tui.exe $name/
+          Copy-Item target/${{ matrix.target }}/release/mypm.exe $name/
+          Copy-Item config.json,README.md,LICENSE $name/
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -102,17 +113,25 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Checksums
+        run: cd artifacts && sha256sum * > SHA256SUMS.txt
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
           generate_release_notes: true
+          # Tags like v0.2.0-rc1 are marked as pre-releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   docker:
     name: Build & push backend image
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -121,15 +140,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract tag
-        id: tag
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+      # GHCR image names must be lowercase; github.repository isn't
+      # guaranteed to be (e.g. an owner like "JimCast").
+      - name: Compute image name and version
+        id: meta
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/backend" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/build-push-action@v5
+      - uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}/backend:${{ steps.tag.outputs.version }}
-            ghcr.io/${{ github.repository }}/backend:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

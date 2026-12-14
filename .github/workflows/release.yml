@@ -40,12 +40,6 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive_ext: tar.gz
-          # Native arm64 runner: no Docker-based `cross` needed.
-          # Free for public repos only. On a private repo, go back to
-          # ubuntu-latest + `cross` (and make sure reqwest uses rustls).
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            archive_ext: tar.gz
           # macos-latest is Apple Silicon; the x86_64 target is a
           # cross-compile that works out of the box.
           - os: macos-latest
